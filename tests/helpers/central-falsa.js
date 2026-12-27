@@ -9,9 +9,16 @@
  *   central.url            -> SUPABASE_URL para los servidores
  *   central.db             -> better-sqlite3 para revisar o sembrar datos
  *   central.simularCaida(true|false)  -> sin conexión / con conexión
+ *   central.simularColgada(true|false) -> módem prendido pero sin internet: no contesta, ni para decir que no
+ *   central.simularFalla({ status, cuerpo, tipo } | null, (metodo, ruta) => true) -> contesta ese error (mantenimiento, límite
+ *                             del plan...) a todo, o solo a lo que diga la segunda función
+ *   central.perderRespuesta((metodo, ruta, cuerpo) => true | null) -> hace lo que se le pide, pero la respuesta no llega
+ *   const puerta = await central.otraPuerta() -> { url, simularCaida(true|false) }: para dejar sin internet a una sola
+ *                             computadora mientras las demás y los celulares siguen entrando
+ *   central.adelantarReloj(ms) -> la hora que dice en sus respuestas (como si el reloj de las computadoras estuviera mal)
  *   await central.cerrar()
  *
- * Soporta lo que usa la app: select de columnas, filtros eq/neq/gt/gte/lt/lte/like/ilike/in/is,
+ * Soporta lo que usa la app: select de columnas (y de un dato de una columna jsonb: alias:columna->dato), filtros eq/neq/gt/gte/lt/lte/like/ilike/in/is,
  * not.*, or=(...) y and=(...) con valores entre comillas, order, limit/offset, count=exact
  * (también HEAD), single (Accept vnd.pgrst.object+json), insert, update, upsert y delete.
  */
@@ -389,7 +396,13 @@ function iniciarCentralFalsa({ dbPath = null, rpc = {} } = {}) {
   const tablas = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((t) => t.name));
 
   let caida = false;
+  let colgada = false;
+  let falla = null;
+  let fallaEn = null;
+  let perder = null;
+  let adelanto = 0;
   const sockets = new Set();
+  const puertas = [];
   const estadisticas = { peticiones: 0 };
 
   function aJson(tabla, fila, seleccion) {
@@ -397,6 +410,10 @@ function iniciarCentralFalsa({ dbPath = null, rpc = {} } = {}) {
     const booleanas = BOOLEANAS[tabla] || [];
     const json = JSON_COLUMNAS[tabla] || [];
     for (const columna of seleccion) {
+      if (columna.alias) {
+        salida[columna.alias] = JSON.parse(fila[columna.de] || '{}')[columna.dato] ?? null;
+        continue;
+      }
       const valor = fila[columna];
       if (json.includes(columna) && typeof valor === 'string') salida[columna] = JSON.parse(valor);
       else salida[columna] = booleanas.includes(columna) && valor !== null && valor !== undefined ? Boolean(valor) : valor;
@@ -409,6 +426,8 @@ function iniciarCentralFalsa({ dbPath = null, rpc = {} } = {}) {
     if (!select || select === '*') return columnas;
     return dividir(select).map((c) => {
       if (c === '*') return columnas;
+      const dentro = c.match(/^(\w+):(\w+)->(\w+)$/);
+      if (dentro && (JSON_COLUMNAS[tabla] || []).includes(dentro[2])) return [{ alias: dentro[1], de: dentro[2], dato: dentro[3] }];
       if (/[:(]/.test(c)) throw errorPg(400, 'PGRST100', `la central falsa no soporta recursos anidados: ${c}`);
       if (!columnas.includes(c)) throw errorPg(400, '42703', `column ${tabla}.${c} does not exist`);
       return [c];
@@ -560,21 +579,55 @@ function iniciarCentralFalsa({ dbPath = null, rpc = {} } = {}) {
     }
   }
 
-  const servidor = http.createServer((req, res) => {
+  const recibir = (req, res) => {
     estadisticas.peticiones += 1;
     if (caida) {
       req.socket.destroy(); // como si no hubiera internet
       return;
     }
+    if (colgada) return;
+    if (adelanto) res.setHeader('Date', new Date(Date.now() + adelanto).toUTCString());
     let cuerpo = '';
     req.setEncoding('utf8');
     req.on('data', (d) => { cuerpo += d; });
-    req.on('end', () => atender(req, res, cuerpo));
-  });
+    req.on('end', () => {
+      if (falla && (!fallaEn || fallaEn(req.method, decodeURIComponent(req.url)))) {
+        res.writeHead(falla.status, { 'Content-Type': falla.tipo || 'application/json; charset=utf-8' });
+        res.end(typeof falla.cuerpo === 'string' ? falla.cuerpo : JSON.stringify(falla.cuerpo || {}));
+        return;
+      }
+      if (perder && perder(req.method, decodeURIComponent(req.url), cuerpo)) {
+        atender(req, { writeHead() {}, end() {} }, cuerpo);
+        req.socket.destroy(); // se hizo, pero quien lo pidió nunca lo supo
+        return;
+      }
+      atender(req, res, cuerpo);
+    });
+  };
+  const servidor = http.createServer(recibir);
   servidor.on('connection', (socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
   });
+
+  async function otraPuerta() {
+    let cortada = false;
+    const suyos = new Set();
+    const puerta = http.createServer((req, res) => (cortada ? req.socket.destroy() : recibir(req, res)));
+    puerta.on('connection', (socket) => {
+      suyos.add(socket);
+      socket.on('close', () => suyos.delete(socket));
+    });
+    await new Promise((r) => puerta.listen(0, '127.0.0.1', r));
+    puertas.push(() => new Promise((r) => { for (const s of suyos) s.destroy(); puerta.close(() => r()); }));
+    return {
+      url: `http://127.0.0.1:${puerta.address().port}`,
+      simularCaida(valor) {
+        cortada = Boolean(valor);
+        if (cortada) for (const s of suyos) s.destroy();
+      },
+    };
+  }
 
   return new Promise((resolver) => {
     servidor.listen(0, '127.0.0.1', () => {
@@ -588,7 +641,16 @@ function iniciarCentralFalsa({ dbPath = null, rpc = {} } = {}) {
           caida = Boolean(valor);
           if (caida) for (const s of sockets) s.destroy();
         },
+        simularColgada(valor) { colgada = Boolean(valor); },
+        simularFalla(respuesta, cuales = null) {
+          falla = respuesta || null;
+          fallaEn = cuales;
+        },
+        perderRespuesta(filtro) { perder = filtro || null; },
+        adelantarReloj(ms) { adelanto = Number(ms) || 0; },
+        otraPuerta,
         async cerrar() {
+          for (const cerrarPuerta of puertas) await cerrarPuerta();
           for (const s of sockets) s.destroy();
           await new Promise((r) => servidor.close(() => r()));
           db.close();

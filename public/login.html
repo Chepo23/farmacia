@@ -5,7 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Farmacia POS — Iniciar sesión</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
+  <script>
+    // Las letras vienen de internet: se piden cuando la pantalla ya se ve. Con el módem prendido pero sin
+    // internet, esperarlas la dejaba en blanco.
+    addEventListener('load', () => {
+      const letras = document.createElement('link');
+      letras.rel = 'stylesheet';
+      letras.href = 'https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&family=Oswald:wght@500;600&display=swap';
+      document.head.append(letras);
+    });
+  </script>
   <link rel="icon" type="image/png" href="img/favicon-32.png">
   <link rel="stylesheet" href="css/app.css">
 </head>

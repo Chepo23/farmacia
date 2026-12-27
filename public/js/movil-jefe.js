@@ -12,7 +12,7 @@ M.jefe = {
 
 const CLASES_MOVIMIENTO = {
   venta: 'Venta', entrada: 'Entrada', salida: 'Salida', ajuste: 'Ajuste', apoyo: 'Apoyo', conteo: 'Conteo',
-  cancelacion: 'Venta cancelada', recepcion: 'Recepción', alta: 'Alta de producto', prestamo: 'Préstamo',
+  cancelacion: 'Venta cancelada', devolucion: 'Devolución', recepcion: 'Recepción', alta: 'Alta de producto', prestamo: 'Préstamo',
 };
 const LISTAS_INVENTARIO = {
   bajo_minimo: 'Bajo mínimo', agotados: 'Agotados', negativos: 'Existencia negativa', sin_movimiento: 'Sin movimiento', valor: 'De más valor',
@@ -72,10 +72,11 @@ function ventasHoyTarjeta(s) {
   const cambio = v.cambio_semana == null ? ''
     : ` · <span class="${v.cambio_semana >= 0 ? 'm-verde' : 'm-rojo'}">${v.cambio_semana >= 0 ? '+' : ''}${v.cambio_semana}% vs. el ${escaparHtml(new Date(Date.now() - 7 * 86400000).toLocaleDateString('es-MX', { weekday: 'long' }))} pasado</span>`;
   const corte = v.ultimo_corte;
+  const partesCorte = corte ? diferenciasDeCorte(corte.diferencia, corte.diferencia_usd) : [];
   return `<div class="m-sucursal-fila"><b>${escaparHtml(s.sucursal)}</b><span>${dinero(v.total)}<small>vendido hoy</small></span></div>
     <div class="m-conteo-hoy">${v.num_ventas} venta(s) · utilidad <b>${dinero(v.ganancia)}</b> · ticket ${dinero(v.ticket_promedio)}${cambio}${v.canceladas ? ` · <b class="m-rojo">${v.canceladas} cancelada(s)</b>` : ''}</div>
     ${corte ? `<button class="m-linea-boton" data-corte="${corte.id}">Último corte: ${escaparHtml(fechaCorta(corte.fecha))} ·
-      ${Math.abs(corte.diferencia) < 0.005 ? 'cuadró' : `<b class="${corte.diferencia < 0 ? 'm-rojo' : ''}">${corte.diferencia < 0 ? 'faltaron' : 'sobraron'} ${dinero(Math.abs(corte.diferencia))}</b>`}</button>` : ''}
+      ${partesCorte.map((p) => `<b class="${p.falta ? 'm-rojo' : ''}">${p.falta ? 'faltaron' : 'sobraron'} ${p.cuanto}</b>`).join(' · ') || 'cuadró'}</button>` : ''}
     ${v.creditos ? `<div class="m-conteo-hoy">Créditos por cobrar: <b>${dinero(v.creditos)}</b> (${v.clientes_con_saldo} cliente(s))</div>` : ''}`;
 }
 
@@ -728,6 +729,7 @@ async function pantallaVentas({ recargar = false } = {}) {
       ${dato('Dólares', dinero(r.dolares))}
       ${dato('Abonos cobrados', dinero(r.abonos.total))}
       ${dato('Canceladas', r.canceladas.num ? `${r.canceladas.num} · ${dinero(r.canceladas.total)}` : '0', r.canceladas.num ? 'alerta' : '')}
+      ${r.devoluciones?.num ? dato('Devoluciones', `${r.devoluciones.num} · ${dinero(r.devoluciones.total)}`, 'alerta') : ''}
     </div>
     <div class="m-titulo-seccion">Por sucursal</div>
     ${listaHoja(r.por_sucursal.map((s) => `<li><span>${escaparHtml(s.sucursal)}</span><b>${dinero(s.total)}</b><small>${s.num_ventas} venta(s)</small></li>`), 'Sin ventas')}
@@ -744,7 +746,18 @@ async function pantallaVentas({ recargar = false } = {}) {
         <small>${escaparHtml(fechaCorta(v.cancelada_fecha || v.fecha))} · vendió ${escaparHtml(v.vendio)} · canceló ${escaparHtml(v.cancelo)}${v.motivo ? ` · ${escaparHtml(v.motivo)}` : ''}</small></li>`))}` : ''}`;
 }
 
-const textoDiferencia = (d) => (Math.abs(d) < 0.005 ? ['Cuadró', 'vendida'] : d < 0 ? [`Faltaron ${dinero(-d)}`, 'cancelada'] : [`Sobraron ${dinero(d)}`, 'vencida']);
+// Lo que faltó o sobró en un corte, en pesos y en dólares (vacío si todo cuadró)
+function diferenciasDeCorte(pesos, usd) {
+  return [[Number(pesos) || 0, dinero], [Number(usd) || 0, enDolares]]
+    .filter(([n]) => Math.abs(n) >= 0.005)
+    .map(([n, escribir]) => ({ falta: n < 0, cuanto: escribir(Math.abs(n)) }));
+}
+
+function textoDiferencia(pesos, usd = 0) {
+  const partes = diferenciasDeCorte(pesos, usd);
+  if (!partes.length) return ['Cuadró', 'vendida'];
+  return [partes.map((p) => `${p.falta ? 'Faltaron' : 'Sobraron'} ${p.cuanto}`).join(' · '), partes.some((p) => p.falta) ? 'cancelada' : 'vencida'];
+}
 
 async function pantallaCortes({ recargar = false } = {}) {
   const caja = recargar ? $('mas-contenido') : pantallaMas('Cortes de caja', 'De todas las farmacias', 'cortes');
@@ -756,7 +769,7 @@ async function pantallaCortes({ recargar = false } = {}) {
   try {
     const r = await api(`/api/ventas-central/cortes?${parametrosVentas('cor')}`);
     $('cor-lista').innerHTML = r.cortes.map((c) => {
-      const [texto, clase] = textoDiferencia(c.diferencia);
+      const [texto, clase] = textoDiferencia(c.diferencia, c.diferencia_usd);
       return `<li><button class="m-cotizacion" data-corte="${c.id}">
         <span class="m-cotizacion-fila"><b>${escaparHtml(c.sucursal)}${c.caja ? ` · ${escaparHtml(c.caja)}` : ''}</b><span class="m-chip ${clase}">${texto}</span></span>
         <small>${escaparHtml(fechaCorta(c.fecha))} · ${escaparHtml(c.usuario)} · ${c.num_ventas} venta(s) · vendido ${dinero(c.total_vendido)}${c.num_canceladas ? ` · ${c.num_canceladas} cancelada(s)` : ''}</small>
@@ -775,7 +788,8 @@ async function verCorteJefe(id) {
     aviso(error.message, 'error');
     return;
   }
-  const [texto] = textoDiferencia(Number(c.diferencia) || 0);
+  const [texto] = textoDiferencia(c.diferencia);
+  const [textoUsd] = textoDiferencia(0, (Number(c.usd_contado) || 0) - (Number(c.total_usd) || 0));
   const e = c.estadisticas || {};
   const hoja = abrirHoja(`
     <h3>Corte · ${escaparHtml(c.sucursal)}</h3>
@@ -785,9 +799,11 @@ async function verCorteJefe(id) {
       <li><span>Efectivo esperado</span><b>${dinero(c.efectivo_esperado)}</b></li>
       <li><span>Efectivo contado</span><b>${dinero(c.efectivo_contado)}</b></li>
       <li class="total"><span>${texto}</span><b>${dinero(c.diferencia)}</b></li>
+      ${c.total_usd || c.usd_contado ? `<li><span>Dólares contados</span><b>${enDolares(c.usd_contado)}</b><small>se esperaban ${enDolares(c.total_usd)} · ${textoUsd}</small></li>` : ''}
       <li><span>Tarjeta</span><b>${dinero(c.total_tarjeta)}</b></li>
       <li><span>Crédito</span><b>${dinero(c.total_credito)}</b></li>
       ${c.num_canceladas ? `<li><span>Canceladas</span><b>${c.num_canceladas}</b><small>${dinero(c.total_canceladas)}</small></li>` : ''}
+      ${c.num_devoluciones ? `<li><span>Devoluciones</span><b>${c.num_devoluciones}</b><small>${dinero(c.total_devoluciones)}</small></li>` : ''}
     </ul>
     ${(c.por_cajero || []).length ? `<div class="m-titulo-seccion">Por cajero</div>${listaHoja(c.por_cajero.map((x) => `<li><span>${escaparHtml(x.cajero)}</span><b>${dinero(x.total)}</b><small>${x.num_ventas} venta(s)</small></li>`))}` : ''}
     ${(c.movimientos_caja || []).length ? `<div class="m-titulo-seccion">Entradas y salidas de efectivo</div>${listaHoja(c.movimientos_caja.map((m) => `<li><span>${m.tipo === 'salida' ? 'Salida' : 'Entrada'}: ${escaparHtml(m.concepto)}</span><b>${dinero(m.monto)}</b><small>${escaparHtml(m.usuario || '')}</small></li>`))}` : ''}

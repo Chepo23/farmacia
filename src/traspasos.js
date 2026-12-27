@@ -8,7 +8,7 @@
 const db = require('./db');
 const catalogo = require('./catalogo');
 const inventario = require('./inventario');
-const { ErrorApp, modoCentral, centralDisponible, consultar, sb } = require('./central');
+const { ErrorApp, modoCentral, centralDisponible, consultar, leer, sb } = require('./central');
 
 const redondear = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const numeroONulo = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -353,12 +353,12 @@ async function contarPendientes(usuario) {
   const esCentral = Boolean(usuario.es_central);
   if (modoCentral() && centralDisponible()) {
     try {
-      const { count: porRecibir } = await consultar(
+      const { count: porRecibir } = await leer(
         sb().from('apoyos').select('id', { count: 'exact', head: true }).eq('destino_id', sucursalId).eq('estado', 'enviado')
       );
       let porSurtir = 0;
       if (esCentral) {
-        const { count } = await consultar(sb().from('pedidos').select('id', { count: 'exact', head: true }).eq('estado', 'enviado'));
+        const { count } = await leer(sb().from('pedidos').select('id', { count: 'exact', head: true }).eq('estado', 'enviado'));
         porSurtir = count || 0;
       }
       return { por_recibir: porRecibir || 0, pedidos_por_surtir: porSurtir };

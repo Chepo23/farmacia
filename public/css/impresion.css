@@ -43,6 +43,7 @@
   margin: 2mm 0; padding: 1.5mm; text-align: center; font-weight: 900; font-size: 14px;
   border: 2px solid #000; letter-spacing: 2px;
 }
+.ticket .t-copia { margin: 0 0 1.5mm; text-align: center; font-weight: 900; font-size: 14px; letter-spacing: 3px; }
 .ticket .t-fila { display: flex; justify-content: space-between; gap: 2mm; }
 .ticket .t-fila > :last-child { text-align: right; white-space: nowrap; }
 .ticket .t-sep { border: 0; border-top: 1px dashed #000; margin: 2mm 0; }

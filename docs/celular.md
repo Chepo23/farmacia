@@ -215,7 +215,8 @@ siempre (F12):
 - El precio cotizado se respeta **7 días**. Si el precio de hoy es más bajo, se cobra el más bajo.
 - Si se llevan **más piezas** de las cotizadas, ese producto se cobra al precio de hoy.
 - Ya vencida, la cotización se puede cargar, pero se cobra con los precios de hoy.
-- Una cotización se cobra **una sola vez**. En el ticket sale *Cotización folio N*.
+- Una cotización se cobra **una sola vez**. En el ticket sale *Cotización folio N*. Si se cancela esa venta, la
+  cotización vuelve a quedar *Por cobrar*.
 - Para cargar una cotización se necesita internet (la venta normal funciona sin internet).
 - Sin internet la app abre y muestra el último usuario, pero no puede consultar ni guardar: avisa
   **Sin internet** y se actualiza sola al volver la señal.

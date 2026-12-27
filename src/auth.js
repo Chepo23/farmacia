@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const express = require('express');
 const db = require('./db');
 const { hashPassword, verifyPassword } = require('./passwords');
-const { supabaseAdmin, hasSupabase } = require('./sync/supabase-client');
+const { modoCentral, centralDisponible, consultar, leer, sb } = require('./central');
 
 const router = express.Router();
 
@@ -66,16 +66,16 @@ function requiereAdmin(req, res, next) {
 async function guardarUsuarioLocal(usuario) {
   const sucursal = db.prepare('SELECT id FROM sucursales WHERE id = ?').get(usuario.sucursal_id);
   if (!sucursal) {
-    const central = await supabaseAdmin.from('sucursales').select('*').eq('id', usuario.sucursal_id).maybeSingle();
-    if (central.error) throw central.error;
-    if (!central.data) throw new Error('La sucursal del usuario no existe');
+    const { data } = await consultar(sb().from('sucursales').select('*').eq('id', usuario.sucursal_id).limit(1));
+    const central = data && data[0];
+    if (!central) throw new Error('La sucursal del usuario no existe');
     db.prepare(
       `INSERT INTO sucursales (id, nombre, direccion, telefono, es_central, activa)
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET nombre = excluded.nombre, direccion = excluded.direccion,
          telefono = excluded.telefono, es_central = excluded.es_central, activa = excluded.activa`
-    ).run(central.data.id, central.data.nombre, central.data.direccion || '', central.data.telefono || '',
-      central.data.es_central ? 1 : 0, central.data.activa === false ? 0 : 1);
+    ).run(central.id, central.nombre, central.direccion || '', central.telefono || '',
+      central.es_central ? 1 : 0, central.activa === false ? 0 : 1);
   }
   db.transaction(() => {
     // Otro registro local con el mismo nombre de usuario (copia vieja): se aparta para no chocar
@@ -99,9 +99,16 @@ function verificarPasswordCompatible(password, almacenada) {
   return almacenada === password;
 }
 
-function esErrorDeRed(resultado) {
-  return resultado.status === 0
-    || /fetch failed|network|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|AbortError/i.test(resultado.error?.message || '');
+// Lo que la central sabe del usuario (null: no existe allá). undefined: no contestó y toca usar la copia local.
+async function usuarioDeLaCentral(nombre) {
+  try {
+    // select('*'): así entra aunque la central todavía no tenga columnas nuevas (como "jefe")
+    const { data } = await leer(sb().from('usuarios_central').select('*').eq('usuario', nombre).limit(1));
+    return (data && data[0]) || null;
+  } catch (error) {
+    if (!error.sinConexion) console.error('No se pudo consultar el login central:', error.message);
+    return undefined;
+  }
 }
 
 function registrarFallo(nombre) {
@@ -128,37 +135,29 @@ router.post('/login', async (req, res) => {
     }
 
     let fila = null;
-    let usarLocal = true;
-    if (hasSupabase && supabaseAdmin) {
-      // select('*'): así entra aunque la central todavía no tenga columnas nuevas (como "jefe")
-      const remoto = await supabaseAdmin
-        .from('usuarios_central')
-        .select('*')
-        .eq('usuario', nombreUsuario)
-        .maybeSingle();
-      if (!remoto.error) {
-        // La central respondió: ella decide (un usuario dado de baja ya no entra en ninguna computadora)
-        usarLocal = false;
-        if (!remoto.data || remoto.data.activo === false) {
-          db.prepare('UPDATE usuarios SET activo = 0 WHERE usuario = ?').run(nombreUsuario);
-        } else if (remoto.data.password_hash && verificarPasswordCompatible(clave, remoto.data.password_hash)) {
-          if (!remoto.data.password_hash.includes(':')) {
-            const passwordHash = hashPassword(clave);
-            const actualizado = await supabaseAdmin.from('usuarios_central')
-              .update({ password_hash: passwordHash }).eq('id', remoto.data.id);
-            if (!actualizado.error) remoto.data.password_hash = passwordHash;
-          }
-          await guardarUsuarioLocal(remoto.data);
-          fila = db.prepare('SELECT * FROM usuarios WHERE id = ? AND activo = 1').get(remoto.data.id);
-        }
-      } else if (!esErrorDeRed(remoto)) {
-        console.error('No se pudo consultar el login central:', remoto.error.message);
-      }
-    }
-    if (usarLocal) {
-      // Sin conexión con la central (o sin Supabase): se usa la copia local del usuario
+    // Sin conexión con la central (o sin Supabase): se usa la copia local del usuario
+    const entrarConLaCopia = () => {
       const local = db.prepare('SELECT * FROM usuarios WHERE usuario = ? AND activo = 1').get(nombreUsuario);
       if (local && verifyPassword(clave, local.password_hash)) fila = local;
+    };
+    const contestaba = centralDisponible();
+    if (!contestaba) entrarConLaCopia();
+    if (!fila && modoCentral()) {
+      const remoto = await usuarioDeLaCentral(nombreUsuario);
+      if (remoto === undefined) {
+        if (contestaba) entrarConLaCopia();
+      } else if (!remoto || remoto.activo === false) {
+        // La central respondió: ella decide (un usuario dado de baja ya no entra en ninguna computadora)
+        db.prepare('UPDATE usuarios SET activo = 0 WHERE usuario = ?').run(nombreUsuario);
+      } else if (remoto.password_hash && verificarPasswordCompatible(clave, remoto.password_hash)) {
+        if (!remoto.password_hash.includes(':')) {
+          const passwordHash = hashPassword(clave);
+          await consultar(sb().from('usuarios_central').update({ password_hash: passwordHash }).eq('id', remoto.id))
+            .then(() => { remoto.password_hash = passwordHash; }, () => {});
+        }
+        await guardarUsuarioLocal(remoto);
+        fila = db.prepare('SELECT * FROM usuarios WHERE id = ? AND activo = 1').get(remoto.id);
+      }
     }
     if (!fila) {
       registrarFallo(nombreUsuario);
@@ -185,7 +184,7 @@ router.post('/logout', (req, res) => {
 });
 
 router.get('/yo', requiereSesion, (req, res) => {
-  res.json({ ...req.usuario, modo: hasSupabase && supabaseAdmin ? 'central' : 'local' });
+  res.json({ ...req.usuario, modo: modoCentral() ? 'central' : 'local' });
 });
 
 module.exports = { router, requiereSesion, requiereAdmin };

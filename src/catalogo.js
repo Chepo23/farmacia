@@ -2,9 +2,11 @@
 // - Modo central (con Supabase): la central es la autoridad y esta computadora guarda una
 //   copia con los MISMOS ids (así ventas, apoyos y pedidos apuntan siempre al mismo producto).
 // - Modo local (sin Supabase): SQLite es la autoridad.
-// Si la central no responde, las lecturas usan la copia local.
+// Si la central no responde (o contesta con cualquier error), las lecturas usan la copia local: la caja
+// siempre puede escanear.
 const db = require('./db');
-const { ErrorApp, modoCentral, centralDisponible, consultar, sb } = require('./central');
+const { ErrorApp, modoCentral, centralDisponible, consultar, leer, sb } = require('./central');
+const { codigosIguales, conCodigo, filtroBusqueda, ordenarEncontrados } = require('../supabase/functions/movil/busqueda.mjs');
 
 const COLUMNAS_BASE =
   'id,codigo_barras,descripcion,departamento,precio_costo,precio_venta,precio_mayoreo,cantidad_mayoreo,usa_inventario,activo';
@@ -46,16 +48,19 @@ function normalizar(p) {
   };
 }
 
-// Consulta a la central con las columnas de caja y cóctel; sin ellas si la central no las tiene aún
-async function consultarProductos(construir) {
+// Consulta a la central con las columnas de caja y cóctel; sin ellas si la central no las tiene aún.
+// pedir: leer cuando son pocos productos y alguien los está esperando.
+async function consultarProductos(construir, pedir = consultar) {
+  const columnas = columnasCentral();
   try {
-    return await consultar(construir(columnasCentral()));
+    return await pedir(construir(columnas));
   } catch (error) {
-    if (!centralConCaja || !faltaColumnaCaja(error)) throw error;
+    if (columnas === COLUMNAS_BASE || !faltaColumnaCaja(error)) throw error;
     centralConCaja = false;
-    return consultar(construir(columnasCentral()));
+    return pedir(construir(columnasCentral()));
   }
 }
+const segunCuantos = (n) => (n <= TAMANO_LOTE ? leer : consultar);
 
 // Lo que se escribe en la central (sin las columnas nuevas si todavía no las tiene)
 function paraEscribir(datos) {
@@ -97,18 +102,19 @@ const guardarLocal = db.transaction((productos) => {
 });
 
 function buscarLocal(texto, limite, incluirInactivos, departamento = '') {
-  const like = `%${texto}%`;
-  return db
-    .prepare(
-      `SELECT ${CAMPOS_LOCAL} FROM productos p
-       WHERE p.id <> ${ID_ARTICULO_COMUN} ${incluirInactivos ? '' : 'AND p.activo = 1'}
-         AND (p.descripcion LIKE @like OR p.codigo_barras LIKE @like)
-         ${departamento ? 'AND p.departamento = @departamento' : ''}
-       ORDER BY (p.codigo_barras = @texto) DESC, p.descripcion
-       LIMIT @limite`
-    )
-    .all({ like, texto, limite, departamento })
-    .map(normalizar);
+  const donde = `p.id <> ${ID_ARTICULO_COMUN} ${incluirInactivos ? '' : 'AND p.activo = 1'}
+    ${departamento ? 'AND p.departamento = @departamento' : ''}`;
+  if (!texto) {
+    return db
+      .prepare(`SELECT ${CAMPOS_LOCAL} FROM productos p WHERE ${donde} ORDER BY p.descripcion LIMIT @limite`)
+      .all({ limite, departamento })
+      .map(normalizar);
+  }
+  // SQLite no sabe comparar sin acentos: se revisan todos aquí (unos milisegundos)
+  const todos = db.prepare(`SELECT p.id, p.descripcion, p.codigo_barras FROM productos p WHERE ${donde}`).all({ departamento });
+  const ids = ordenarEncontrados(todos, texto).slice(0, limite).map((p) => Number(p.id));
+  const mapa = porIdsLocal(ids, incluirInactivos);
+  return ids.map((id) => mapa.get(id));
 }
 
 function porIdsLocal(ids, incluirInactivos) {
@@ -125,9 +131,12 @@ function porIdsLocal(ids, incluirInactivos) {
   return mapa;
 }
 
-// Valor para un filtro or() de PostgREST: entre comillas para admitir comas, puntos y paréntesis
-function patronIlike(texto) {
-  return `"*${texto.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}*"`;
+// Una lectura que falló en la central se contesta con la copia local; si no fue por la conexión queda en
+// el registro del servidor. Los errores propios (no de la central) sí se lanzan.
+function leerDeLaCopia(error) {
+  if (error.sinConexion) return;
+  if (!error.central) throw error;
+  console.error('La central no pudo contestar; se usa el catálogo de esta computadora:', error.message);
 }
 
 // ---------- Lectura ----------
@@ -137,46 +146,60 @@ async function buscar({ q = '', limite = 50, incluirInactivos = false, departame
   const depto = String(departamento || '').trim();
   if (modoCentral() && centralDisponible()) {
     try {
-      const { data } = await consultarProductos((columnas) => {
+      const pedir = (filtrar) => consultarProductos((columnas) => {
         let consulta = sb().from('productos').select(columnas);
         if (!incluirInactivos) consulta = consulta.eq('activo', true);
         if (depto) consulta = consulta.eq('departamento', depto);
-        if (texto) {
-          const patron = patronIlike(texto);
-          consulta = consulta.or(`descripcion.ilike.${patron},codigo_barras.ilike.${patron}`);
-        }
-        return consulta.order('descripcion').limit(limite);
-      });
-      guardarLocal(data);
-      const productos = (data || []).map(normalizar);
-      // El código exacto primero (lo que se escaneó)
-      productos.sort((a, b) => (b.codigo_barras === texto) - (a.codigo_barras === texto));
-      return { productos, fuente: 'central' };
+        return filtrar(consulta);
+      }, segunCuantos(limite));
+      if (!texto) {
+        const { data } = await pedir((c) => c.order('descripcion').limit(limite));
+        guardarLocal(data);
+        return { productos: (data || []).map(normalizar), fuente: 'central' };
+      }
+      // La base central no sabe buscar sin acentos: la copia de esta computadora dice cuáles son y de la
+      // central se traen sus datos de hoy. Al mismo tiempo se le preguntan los que la copia todavía no tiene
+      // (dados de alta hace unos minutos en otra farmacia).
+      const conocidos = buscarLocal(texto, limite, incluirInactivos, depto).map((p) => p.id);
+      const respuestas = await Promise.all([
+        pedir((c) => c.or(filtroBusqueda(texto)).order('descripcion').limit(limite)),
+        ...lotes(conocidos).map((lote) => pedir((c) => c.in('id', lote))),
+      ]);
+      const encontrados = new Map();
+      for (const { data } of respuestas) {
+        guardarLocal(data);
+        for (const fila of data || []) encontrados.set(Number(fila.id), normalizar(fila));
+      }
+      return { productos: ordenarEncontrados([...encontrados.values()], texto).slice(0, limite), fuente: 'central' };
     } catch (error) {
-      if (!error.sinConexion) throw error;
+      leerDeLaCopia(error);
     }
   }
   return { productos: buscarLocal(texto, limite, incluirInactivos, depto), fuente: 'local' };
 }
 
+// Primero el código tal como se leyó; si no hay, el mismo con (o sin) el 0 que algunos lectores ponen al inicio
 async function porCodigo(codigo) {
   const texto = String(codigo || '').trim();
   if (!texto) return null;
+  const elegir = (filas) => normalizar(filas.find((f) => String(f.codigo_barras) === texto) || filas[0]);
   if (modoCentral() && centralDisponible()) {
     try {
       const { data } = await consultarProductos(
-        (columnas) => sb().from('productos').select(columnas).eq('codigo_barras', texto).eq('activo', true).limit(1)
+        (columnas) => conCodigo(sb().from('productos').select(columnas), texto).eq('activo', true).limit(2),
+        leer
       );
       guardarLocal(data);
-      return data && data[0] ? normalizar(data[0]) : null;
+      return elegir(data || []);
     } catch (error) {
-      if (!error.sinConexion) throw error;
+      leerDeLaCopia(error);
     }
   }
-  const fila = db
-    .prepare(`SELECT ${CAMPOS_LOCAL} FROM productos p WHERE p.codigo_barras = ? AND p.activo = 1 AND p.id <> 0`)
-    .get(texto);
-  return normalizar(fila);
+  const codigos = codigosIguales(texto);
+  return elegir(db
+    .prepare(`SELECT ${CAMPOS_LOCAL} FROM productos p
+      WHERE p.codigo_barras IN (${codigos.map(() => '?').join(',')}) AND p.activo = 1 AND p.id <> 0`)
+    .all(...codigos));
 }
 
 // Productos por id (Map id -> producto). En modo central consulta la central y refresca la copia.
@@ -190,13 +213,13 @@ async function porIds(ids, { incluirInactivos = false } = {}) {
         const { data } = await consultarProductos((columnas) => {
           const consulta = sb().from('productos').select(columnas).in('id', lote);
           return incluirInactivos ? consulta : consulta.eq('activo', true);
-        });
+        }, segunCuantos(unicos.length));
         guardarLocal(data);
         for (const fila of data || []) mapa.set(Number(fila.id), normalizar(fila));
       }
       return mapa;
     } catch (error) {
-      if (!error.sinConexion) throw error;
+      leerDeLaCopia(error);
     }
   }
   return porIdsLocal(unicos, incluirInactivos);
@@ -288,7 +311,7 @@ async function crear(datos) {
   if (modoCentral()) {
     if (datos.codigo_barras) {
       const { data: existente } = await consultar(
-        sb().from('productos').select('id').eq('codigo_barras', datos.codigo_barras).limit(1)
+        conCodigo(sb().from('productos').select('id'), datos.codigo_barras).limit(1)
       );
       if (existente && existente.length) throw errorCodigoDuplicado();
     }
@@ -303,6 +326,9 @@ async function crear(datos) {
       if (esDuplicado(error)) throw errorCodigoDuplicado();
       throw error;
     }
+  }
+  if (codigosIguales(datos.codigo_barras).slice(1).some((c) => db.prepare('SELECT 1 FROM productos WHERE codigo_barras = ?').get(c))) {
+    throw errorCodigoDuplicado();
   }
   try {
     const info = db
@@ -405,14 +431,14 @@ async function sincronizarCatalogoCompleto() {
 async function cocteles() {
   if (modoCentral() && centralDisponible() && centralConCaja) {
     try {
-      const { data } = await consultar(
+      const { data } = await leer(
         sb().from('productos').select(columnasCentral()).eq('es_coctel', true).eq('activo', true).order('descripcion')
       );
       guardarLocal(data);
       return (data || []).map(normalizar);
     } catch (error) {
       if (faltaColumnaCaja(error)) centralConCaja = false;
-      else if (!error.sinConexion) throw error;
+      else leerDeLaCopia(error);
     }
   }
   return db

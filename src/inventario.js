@@ -10,9 +10,14 @@
 //   Si no hay internet las VENTAS no se detienen: el descuento queda en la cola
 //   inventario_pendiente y se sube solo cuando vuelve la conexión.
 //   Copia local = existencia en la central + movimientos de esta computadora pendientes de subir.
+//   Nada se descuenta dos veces: si se pierde la respuesta de la central, antes de repetir un cambio se ve si
+//   ya había entrado; y si mientras tanto alguien contó el producto, lo vendido ya no se descuenta otra vez.
 const db = require('./db');
 const catalogo = require('./catalogo');
-const { ErrorApp, modoCentral, centralDisponible, consultar, sb, sinConexion, estadoCentral } = require('./central');
+const {
+  ErrorApp, modoCentral, centralDisponible, consultar, leer, sb, sinConexion, estadoCentral,
+  horaCentral, horaCentralConocida, ESPERA_TRAS_CAIDA_MS,
+} = require('./central');
 
 const TIPOS = ['entrada', 'salida', 'venta', 'ajuste'];
 const EPS = 1e-6;
@@ -56,9 +61,17 @@ const stmt = {
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   ),
   encolar: db.prepare(
-    `INSERT INTO inventario_pendiente (producto_id, sucursal_id, tipo, cantidad, delta, usuario_id, nota, estado, existencia_resultante)
-     VALUES (@producto_id, @sucursal_id, @tipo, @cantidad, @delta, @usuario_id, @nota, @estado, @existencia_resultante)`
+    `INSERT INTO inventario_pendiente (producto_id, sucursal_id, tipo, cantidad, delta, usuario_id, nota, estado, existencia_resultante, momento, intento)
+     VALUES (@producto_id, @sucursal_id, @tipo, @cantidad, @delta, @usuario_id, @nota, @estado, @existencia_resultante, @momento, @intento)`
   ),
+  porSubir: db.prepare("SELECT id FROM inventario_pendiente WHERE estado IN ('delta', 'movimiento')"),
+  siguientesPorSubir: db.prepare("SELECT id FROM inventario_pendiente WHERE estado IN ('delta', 'movimiento') AND id > ? ORDER BY id LIMIT ?"),
+  porDescontar: db.prepare("SELECT id FROM inventario_pendiente WHERE estado = 'delta' AND producto_id = ? AND sucursal_id = ? ORDER BY id"),
+  enDuda: db.prepare('SELECT * FROM inventario_pendiente WHERE intento IS NOT NULL AND producto_id = ? AND sucursal_id = ? ORDER BY id'),
+  todoEnDuda: db.prepare('SELECT producto_id, sucursal_id FROM inventario_pendiente WHERE intento IS NOT NULL'),
+  renglonPendiente: db.prepare('SELECT * FROM inventario_pendiente WHERE id = ?'),
+  borrarPendiente: db.prepare('DELETE FROM inventario_pendiente WHERE id = ?'),
+  anotarIntento: db.prepare('UPDATE inventario_pendiente SET intento = ? WHERE id = ?'),
   productoLocal: db.prepare('SELECT id, descripcion FROM productos WHERE id = ?'),
   sucursalLocal: db.prepare('SELECT id FROM sucursales WHERE id = ?'),
   usuarioLocal: db.prepare('SELECT id FROM usuarios WHERE id = ?'),
@@ -72,16 +85,28 @@ function descripcionDe(productoId) {
   return stmt.productoLocal.get(productoId)?.descripcion || `producto ${productoId}`;
 }
 
+// Copia local de un producto: lo que hay en la central más lo de esta computadora que falta subir
+function actualizarCopia(productoId, sucursalId, existenciaCentral, minimo) {
+  if (!stmt.productoLocal.get(productoId) || !stmt.sucursalLocal.get(sucursalId)) return; // llaves foráneas
+  stmt.upsertLocal.run(productoId, sucursalId, r2(existenciaCentral + pendienteDe(productoId, sucursalId)), r2(minimo));
+}
+
 // Filas que la sincronización está subiendo en este momento: no se refrescan en la copia
 // local para no contar dos veces el mismo movimiento mientras dura la operación.
 const filasSincronizando = new Set();
 
+// Productos con un cambio que se mandó y no se supo si entró: mientras se aclara, lo que dice la central puede ya
+// traerlo o no, así que vale lo que lleva esta computadora
+const clavesEnDuda = () => new Set(stmt.todoEnDuda.all().map((f) => `${f.producto_id}:${f.sucursal_id}`));
+
 // Guarda en la copia local existencias leídas de la central (respetando lo pendiente de subir)
 const escribirCache = db.transaction((filas) => {
+  const enDuda = clavesEnDuda();
   for (const fila of filas) {
     const productoId = Number(fila.producto_id);
     const sucursalId = Number(fila.sucursal_id);
-    if (filasSincronizando.has(`${productoId}:${sucursalId}`)) continue;
+    const clave = `${productoId}:${sucursalId}`;
+    if (filasSincronizando.has(clave) || enDuda.has(clave)) continue;
     if (!stmt.productoLocal.get(productoId) || !stmt.sucursalLocal.get(sucursalId)) continue; // llaves foráneas
     stmt.upsertLocal.run(productoId, sucursalId, r2(Number(fila.existencia) + pendienteDe(productoId, sucursalId)), r2(fila.minimo));
   }
@@ -172,7 +197,7 @@ async function leerExistencias(productoIds, { sucursalId = null } = {}) {
       for (const lote of lotes(ids, Math.min(TAMANO_LOTE, porConsulta))) {
         let consulta = sb().from('inventario').select('producto_id,sucursal_id,existencia,minimo').in('producto_id', lote);
         if (sucursal) consulta = consulta.eq('sucursal_id', sucursal);
-        const { data } = await consultar(consulta);
+        const { data } = await (ids.length <= TAMANO_LOTE ? leer(consulta) : consultar(consulta));
         filas.push(...(data || []));
       }
       await asegurarSucursales(filas.map((f) => f.sucursal_id));
@@ -182,10 +207,14 @@ async function leerExistencias(productoIds, { sucursalId = null } = {}) {
         console.error('No se pudo actualizar la copia local del inventario:', error.message);
       }
       const mapa = new Map();
+      const enDuda = clavesEnDuda();
       for (const f of filas) {
         const p = Number(f.producto_id);
         const s = Number(f.sucursal_id);
-        ponerEnMapa(mapa, p, s, { existencia: r2(Number(f.existencia) + pendienteDe(p, s)), minimo: r2(f.minimo) });
+        const propia = enDuda.has(`${p}:${s}`) && stmt.filaLocal.get(p, s);
+        ponerEnMapa(mapa, p, s, {
+          existencia: r2(propia ? propia.existencia : Number(f.existencia) + pendienteDe(p, s)), minimo: r2(f.minimo),
+        });
       }
       // Ventas sin conexión de productos que todavía no tienen fila en la central
       for (const lote of lotes(ids, 500)) {
@@ -206,7 +235,9 @@ async function leerExistencias(productoIds, { sucursalId = null } = {}) {
       lanzarSincronizacion();
       return { mapa, fuente: 'central' };
     } catch (error) {
-      if (!error.sinConexion) throw error;
+      // Cualquier error de la central se contesta con la copia local: la caja siempre puede escanear
+      if (!error.sinConexion && !error.central) throw error;
+      if (!error.sinConexion) console.error('La central no pudo contestar; se usan las existencias de esta computadora:', error.message);
     }
   }
   return { mapa: leerLocal(ids, sucursal), fuente: 'local' };
@@ -217,6 +248,17 @@ async function existenciaDe(productoId, sucursalId) {
   const { mapa, fuente } = await leerExistencias([productoId], { sucursalId });
   const valor = mapa.get(Number(productoId))?.get(Number(sucursalId)) || { existencia: 0, minimo: 0 };
   return { ...valor, fuente };
+}
+
+// Lo que dice la central, ya con lo que esta computadora tenía por subir. Contra esto se compara un conteo.
+async function existenciaEnCentral(productoId, sucursalId) {
+  if (!modoCentral()) return (await existenciaDe(productoId, sucursalId)).existencia;
+  await subirLoDe([{ producto_id: productoId, sucursal_id: sucursalId }]);
+  const { data } = await consultar(
+    sb().from('inventario').select('producto_id,sucursal_id,existencia,minimo').eq('producto_id', productoId).eq('sucursal_id', sucursalId).limit(1)
+  );
+  escribirCache(data || []);
+  return data && data[0] ? r2(data[0].existencia) : 0;
 }
 
 // Agrega a cada producto sus existencias en todas las sucursales activas.
@@ -347,45 +389,131 @@ async function enParalelo(lista, limite, fn) {
   return resultados;
 }
 
-// Aplica un grupo en la central con compara-y-escribe
-async function casCentral(grupo, { validar = true } = {}) {
-  for (let intento = 0; intento < 12; intento += 1) {
+// ---------- Cambios que se mandaron y no se supo si entraron ----------
+// Cuando se pierde la respuesta de la central (internet inestable) el cambio pudo haber entrado o no, y
+// repetirlo sin más descontaba dos veces. Por eso cada cambio deja en updated_at una marca única y, antes de
+// repetirlo, se busca: si está la marca, entró; si sigue la fecha que se había leído, no entró; y si alguien
+// más movió el producto después, lo dice el historial.
+const YA_CONTADO = 'ya estaba en el conteo'; // en el historial, lo que se anota sin mover la existencia
+
+// La hora de la central con 6 decimales: los 3 últimos son al azar (las demás escrituras solo usan 3)
+function marcaUnica() {
+  const azar = String(1 + Math.floor(Math.random() * 999)).padStart(3, '0');
+  return new Date(horaCentral()).toISOString().replace('Z', `${azar}Z`);
+}
+
+// '...:05.1234+00:00' (como contesta la central) y '...:05.123400Z' (como se manda) son la misma fecha
+function mismaFecha(a, b) {
+  const partes = (texto) => {
+    const [, entera, fraccion = '', zona = 'Z'] = String(texto || '').match(/^(.*?:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$/) || [];
+    return entera ? `${Date.parse(entera + zona)}.${fraccion.padEnd(6, '0').slice(0, 6)}` : null;
+  };
+  return partes(a) !== null && partes(a) === partes(b);
+}
+
+// intento: { marca, leido, anterior, final }; fila: cómo está el producto ahora en la central.
+// true: entró; false: no entró; null: todavía no se sabe (con adivinar, lo más probable)
+async function entroElCambio(intento, productoId, sucursalId, fila, adivinar) {
+  if (!fila) return false;
+  if (mismaFecha(fila.updated_at, intento.marca)) return true;
+  if (mismaFecha(fila.updated_at, intento.leido)) return false;
+  // Alguien más lo movió después: quitando esos movimientos se ve de qué existencia partieron, con el cambio o
+  // sin él. Si no es ninguna de las dos, falta que llegue al historial el movimiento de otra computadora.
+  let movimientos = [];
+  try {
+    ({ data: movimientos } = await consultar(
+      sb().from('movimientos_inventario').select('tipo,cantidad,nota').eq('producto_id', productoId).eq('sucursal_id', sucursalId)
+        .gte('fecha', intento.marca).order('id').limit(1000)
+    ));
+  } catch (error) {
+    if (error.sinConexion) throw error;
+    console.error('No se pudo revisar el historial de la central:', error.message);
+    if (!adivinar) return null; // una venta no se detiene por esto
+  }
+  const partieron = r2((movimientos || []).filter((m) => !(m.nota || '').includes(YA_CONTADO))
+    .reduce((t, m) => t - (deltaDe(m.tipo, m.cantidad) || 0), Number(fila.existencia)));
+  if (partieron === intento.final) return true;
+  if (partieron === intento.anterior) return false;
+  return adivinar ? Math.abs(partieron - intento.final) <= Math.abs(partieron - intento.anterior) : null;
+}
+
+// Aclara lo que haya en duda de un producto. Se hace antes de volver a escribir en él, porque la escritura
+// borra la marca. Si el cambio entró, solo falta anotar el movimiento; si no entró, sigue por descontar.
+async function aclararIntentos(productoId, sucursalId, filaLeida, { adivinar = false } = {}) {
+  const enDuda = stmt.enDuda.all(productoId, sucursalId);
+  if (!enDuda.length) return;
+  let fila = filaLeida;
+  if (fila === undefined) {
+    const { data } = await consultar(
+      sb().from('inventario').select('existencia,minimo,updated_at').eq('producto_id', productoId).eq('sucursal_id', sucursalId).limit(1)
+    );
+    fila = data && data[0];
+  }
+  const respuestas = new Map(); // los renglones de una misma venta comparten la marca
+  for (const { intento } of enDuda) {
+    const datos = JSON.parse(intento);
+    if (!respuestas.has(datos.marca)) respuestas.set(datos.marca, await entroElCambio(datos, productoId, sucursalId, fila, adivinar));
+  }
+  db.transaction(() => {
+    for (const { id, intento } of enDuda) {
+      const datos = JSON.parse(intento);
+      const entro = respuestas.get(datos.marca);
+      if (entro === null) continue;
+      // "AND intento = ?": otra operación pudo haberlo aclarado mientras se consultaba
+      const guardar = (cambios, ...valores) => db.prepare(`UPDATE inventario_pendiente SET ${cambios}, intento = NULL WHERE id = ? AND intento = ?`).run(...valores, id, intento);
+      if (datos.reverso && !entro) db.prepare('DELETE FROM inventario_pendiente WHERE id = ? AND intento = ?').run(id, intento);
+      else if (datos.reverso) guardar('delta = ?', r2(datos.anterior - datos.final));
+      else if (entro) guardar("estado = 'movimiento', existencia_resultante = ?, momento = ?", datos.paso, datos.marca);
+      else guardar("estado = 'delta'");
+    }
+    actualizarCopia(productoId, sucursalId, fila ? Number(fila.existencia) : 0, fila ? fila.minimo : 0);
+  })();
+}
+
+// Aplica un grupo en la central con compara-y-escribe.
+// anotar: recibe lo que habría que buscar si la respuesta no llega (justo antes de mandar el cambio), o null si
+// la central contestó que no entró.
+async function casCentral(grupo, { validar = true, anotar = (intento) => { grupo.intento = intento; } } = {}) {
+  for (let vuelta = 0; vuelta < 12; vuelta += 1) {
     const { data: filas } = await consultar(
-      sb().from('inventario').select('existencia,minimo')
+      sb().from('inventario').select('existencia,minimo,updated_at')
         .eq('producto_id', grupo.producto_id).eq('sucursal_id', grupo.sucursal_id).limit(1)
     );
     const fila = filas && filas[0];
+    await aclararIntentos(grupo.producto_id, grupo.sucursal_id, fila || null);
     const anterior = fila ? r2(fila.existencia) : 0;
     const { final, pasos } = calcular(grupo, anterior, { validar });
     const minimo = grupo.minimo !== null ? grupo.minimo : fila ? r2(fila.minimo) : 0;
-    const ahora = new Date().toISOString();
-    if (!fila) {
-      try {
-        await consultar(
-          sb().from('inventario')
-            .insert({ producto_id: grupo.producto_id, sucursal_id: grupo.sucursal_id, existencia: final, minimo, updated_at: ahora })
-            .select('id')
-        );
-      } catch (error) {
-        if (error.codigo === '23505') continue; // otra caja creó la fila al mismo tiempo
-        throw error;
-      }
-    } else {
-      const cambios = { existencia: final, updated_at: ahora };
+    const marca = marcaUnica();
+    let escribir;
+    if (fila) {
+      const cambios = { existencia: final, updated_at: marca };
       if (grupo.minimo !== null) cambios.minimo = grupo.minimo;
-      const { data } = await consultar(
-        sb().from('inventario').update(cambios)
-          .eq('producto_id', grupo.producto_id).eq('sucursal_id', grupo.sucursal_id)
-          .eq('existencia', fila.existencia)
-          .select('existencia')
-      );
-      if (!data || data.length === 0) {
-        // Otra caja cambió la existencia entre la lectura y la escritura: reintentar
-        await esperar(15 + intento * 25 + Math.floor(Math.random() * 25));
-        continue;
-      }
+      escribir = sb().from('inventario').update(cambios)
+        .eq('producto_id', grupo.producto_id).eq('sucursal_id', grupo.sucursal_id)
+        .eq('existencia', fila.existencia)
+        .select('existencia');
+    } else {
+      escribir = sb().from('inventario')
+        .insert({ producto_id: grupo.producto_id, sucursal_id: grupo.sucursal_id, existencia: final, minimo, updated_at: marca })
+        .select('id');
     }
-    return { ...grupo, anterior, existencia: final, minimo, pasos };
+    anotar({ marca, leido: fila ? fila.updated_at : null, anterior, final, pasos });
+    let escritas;
+    try {
+      ({ data: escritas } = await consultar(escribir));
+    } catch (error) {
+      if (!error.sinConexion) anotar(null);
+      if (!fila && error.codigo === '23505') continue; // otra caja creó la fila al mismo tiempo
+      throw error;
+    }
+    if (!escritas || escritas.length === 0) {
+      // Otra caja cambió la existencia entre la lectura y la escritura: reintentar
+      anotar(null);
+      await esperar(15 + vuelta * 25 + Math.floor(Math.random() * 25));
+      continue;
+    }
+    return { ...grupo, intento: null, marca, anterior, existencia: final, minimo, pasos };
   }
   throw new ErrorApp('Otra caja está moviendo este mismo producto en este momento; intenta de nuevo', {
     status: 409,
@@ -429,8 +557,11 @@ function filasMovimiento(resultados, usuarioId) {
   return filas;
 }
 
+// Renglones de la cola que todavía no toca subir: id -> a qué hora
+const aplazados = new Map();
+
 function encolar(fila) {
-  stmt.encolar.run({
+  const { lastInsertRowid: id } = stmt.encolar.run({
     producto_id: fila.producto_id,
     sucursal_id: fila.sucursal_id,
     tipo: fila.tipo,
@@ -440,7 +571,29 @@ function encolar(fila) {
     nota: fila.nota || '',
     estado: fila.estado,
     existencia_resultante: fila.existencia_resultante ?? null,
+    momento: fila.momento || fila.intento?.marca || (horaCentralConocida() ? new Date(horaCentral()).toISOString() : null),
+    intento: fila.intento ? JSON.stringify(fila.intento) : null,
   });
+  // Lo que quedó en duda no se revisa luego luego: a la central se le pudo haber hecho tarde
+  if (fila.intento) aplazados.set(Number(id), Date.now() + ESPERA_TRAS_CAIDA_MS);
+}
+
+// Lo que se guarda en la cola de un cambio que quedó en duda. paso: la existencia que deja ese renglón.
+const dudaDe = (intento, paso, extra = {}) => (intento
+  ? { marca: intento.marca, leido: intento.leido, anterior: intento.anterior, final: intento.final, paso, ...extra } : null);
+
+const NOTA_REVERSO = 'Reverso automático de una operación que no se completó';
+
+// La operación no se completó, pero de estos productos no se supo si su cambio había entrado a la central. Queda
+// anotado para revisarlo al volver la conexión: si entró, se deshace. (Un ajuste no: repetirlo da lo mismo.)
+function encolarReversosEnDuda(grupos, usuarioId) {
+  for (const g of grupos) {
+    if (!g.intento || g.movs.some((m) => m.fijar !== null)) continue;
+    encolar({
+      producto_id: g.producto_id, sucursal_id: g.sucursal_id, tipo: 'entrada', cantidad: 0, delta: 0, usuario_id: usuarioId,
+      nota: NOTA_REVERSO, estado: 'delta', intento: dudaDe(g.intento, null, { reverso: true }),
+    });
+  }
 }
 
 function registrarMovimientoLocal(m, usuarioId, resultante, sufijoNota = '') {
@@ -448,7 +601,8 @@ function registrarMovimientoLocal(m, usuarioId, resultante, sufijoNota = '') {
   stmt.movimientoLocal.run(m.producto_id, m.sucursal_id, m.tipo, m.cantidad, usuarioId, `${m.nota}${sufijoNota}`, resultante);
 }
 
-// Deshace en la central grupos ya aplicados (si no hay red, el reverso se encola)
+// Deshace en la central grupos ya aplicados (si no hay red, el reverso se encola).
+// registrar: lo que se deshace ya estaba en el historial; si no, su reverso tampoco se anota
 async function compensar(resultados, usuarioId, { registrar = false } = {}) {
   for (const r of resultados) {
     const delta = r2(r.anterior - r.existencia);
@@ -457,14 +611,18 @@ async function compensar(resultados, usuarioId, { registrar = false } = {}) {
       producto_id: r.producto_id,
       sucursal_id: r.sucursal_id,
       minimo: null,
-      movs: [{ producto_id: r.producto_id, sucursal_id: r.sucursal_id, delta, fijar: null, validar: false, tipo: delta > 0 ? 'entrada' : 'salida', cantidad: Math.abs(delta), nota: 'Reverso automático de una operación que no se completó' }],
+      movs: [{ producto_id: r.producto_id, sucursal_id: r.sucursal_id, delta, fijar: null, validar: false, tipo: delta > 0 ? 'entrada' : 'salida', cantidad: Math.abs(delta), nota: NOTA_REVERSO }],
     };
     try {
       const hecho = await casCentral(grupo, { validar: false });
       if (registrar) await insertarMovimientosCentral(filasMovimiento([hecho], usuarioId)).catch(() => {});
     } catch {
       // Sin red (o la central rechazó): el reverso queda en la cola y se aplica después
-      encolar({ ...grupo.movs[0], usuario_id: usuarioId, estado: 'delta' });
+      const [reverso] = grupo.movs;
+      encolar({
+        ...reverso, cantidad: registrar ? reverso.cantidad : 0, usuario_id: usuarioId, estado: 'delta',
+        intento: grupo.intento && dudaDe(grupo.intento, grupo.intento.final),
+      });
     }
   }
 }
@@ -475,7 +633,8 @@ async function compensar(resultados, usuarioId, { registrar = false } = {}) {
 // transacción falla, llamar await plan.revertir().
 //   movimientos: [{ producto_id, sucursal_id, tipo: 'entrada'|'salida'|'venta'|'ajuste', cantidad, minimo?, nota?, validar? }]
 //   opciones.permitirSinConexion: solo para ventas y cancelaciones (se encolan si no hay internet)
-async function preparar(movimientos, { usuarioId = null, permitirSinConexion = false } = {}) {
+//   opciones.alDia: los movimientos se calcularon con la existencia que muestra esta computadora (un conteo)
+async function preparar(movimientos, { usuarioId = null, permitirSinConexion = false, alDia = false } = {}) {
   const movs = (movimientos || []).map(normalizarMovimiento);
   const grupos = agrupar(movs);
   if (grupos.length === 0) return { pendiente: false, aplicarLocal: () => [], revertir: async () => {} };
@@ -505,25 +664,35 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
     };
   }
 
+  // Antes de un conteo o un ajuste, o de repetir algo que quedó en duda, se sube lo que falte de esos productos
+  if (!permitirSinConexion) {
+    await subirLoDe(grupos.filter((g) => alDia || g.movs.some((m) => m.fijar !== null) || stmt.enDuda.get(g.producto_id, g.sucursal_id)));
+  }
+
   let aplicados = [];
   let sinRed = [];
+  let motivoSinRed = null;
   if (centralDisponible() || !permitirSinConexion) {
     const intentos = await enParalelo(grupos, 8, (g) => casCentral(g));
     const errores = [];
     intentos.forEach((r, i) => {
       if (r.status === 'fulfilled') aplicados.push(r.value);
-      else if (r.reason && r.reason.sinConexion) sinRed.push(grupos[i]);
-      else errores.push(r.reason);
+      else if (r.reason && r.reason.sinConexion) {
+        sinRed.push(grupos[i]);
+        motivoSinRed = motivoSinRed || r.reason;
+      } else errores.push(r.reason);
     });
     if (errores.length || (sinRed.length && !permitirSinConexion)) {
       await compensar(aplicados, usuarioId);
-      throw errores[0] || sinConexion();
+      encolarReversosEnDuda(sinRed, usuarioId);
+      throw errores[0] || motivoSinRed;
     }
   } else {
     sinRed = grupos;
   }
   if (sinRed.some((g) => g.movs.some((m) => m.fijar !== null))) {
     await compensar(aplicados, usuarioId);
+    encolarReversosEnDuda(sinRed, usuarioId);
     throw sinConexion('Los ajustes de inventario necesitan conexión con la central');
   }
 
@@ -534,7 +703,7 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
       await insertarMovimientosCentral(filas);
     } catch (error) {
       if (!error.sinConexion) console.error('No se pudo registrar el movimiento en la central:', error.message);
-      movimientosSinRegistrar = filas;
+      movimientosSinRegistrar = aplicados.flatMap((r) => filasMovimiento([r], usuarioId).map((f) => ({ ...f, momento: r.marca })));
     }
   }
 
@@ -558,7 +727,7 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
         stmt.upsertLocal.run(g.producto_id, g.sucursal_id, final, minimo);
         g.movs.forEach((m, i) => {
           registrarMovimientoLocal(m, usuarioId, pasos[i], ' (sin conexión)');
-          encolar({ ...m, usuario_id: usuarioId, estado: 'delta' });
+          encolar({ ...m, usuario_id: usuarioId, estado: 'delta', intento: g.intento && dudaDe(g.intento, g.intento.pasos[i]) });
         });
         salida.push({ producto_id: g.producto_id, sucursal_id: g.sucursal_id, existencia: final, minimo, pendiente: true });
       }
@@ -566,6 +735,7 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
     },
     async revertir() {
       await compensar(aplicados, usuarioId, { registrar: movimientosSinRegistrar.length === 0 });
+      encolarReversosEnDuda(sinRed, usuarioId);
     },
   };
 }
@@ -605,67 +775,216 @@ async function fijarMinimo(productoId, sucursalId, minimo) {
 // ---------- Sincronización de la cola ----------
 let sincronizando = null;
 let ultimaSincronizacion = null;
+// De a pocos: entre que se revisan los conteos y se descuenta pasa poco tiempo, y lo urgente no espera a toda la cola
+const TAMANO_SUBIDA = 5;
+// Lo que se queda esperando (lo vendido de un producto que se está contando hasta que se termina el conteo, o
+// lo que no se sabe si entró) se revisa cada minuto
+const ESPERA_MS = 60000;
+const LIMITE_DUDA_MS = 60 * 60000; // si en una hora no se supo si entró, se toma lo más probable
 
 function contarPendientes() {
-  return db.prepare("SELECT COUNT(*) AS n FROM inventario_pendiente WHERE estado IN ('delta', 'movimiento')").get().n;
+  return stmt.porSubir.all().length;
 }
 
-async function sincronizarPendientes() {
-  if (!modoCentral()) return { enviados: 0, pendientes: 0 };
-  if (sincronizando) return sincronizando;
-  sincronizando = (async () => {
-    let enviados = 0;
-    const filas = db
-      .prepare("SELECT * FROM inventario_pendiente WHERE estado IN ('delta', 'movimiento') ORDER BY id LIMIT 300")
-      .all();
-    for (const fila of filas) {
-      const clave = `${fila.producto_id}:${fila.sucursal_id}`;
-      try {
-        let resultante = fila.existencia_resultante;
-        if (fila.estado === 'delta') {
-          filasSincronizando.add(clave);
-          try {
-            const hecho = await casCentral(
-              {
-                producto_id: fila.producto_id,
-                sucursal_id: fila.sucursal_id,
-                minimo: null,
-                movs: [{ producto_id: fila.producto_id, sucursal_id: fila.sucursal_id, delta: r2(fila.delta), fijar: null, validar: false }],
-              },
-              { validar: false }
-            );
-            resultante = hecho.existencia;
-            db.transaction(() => {
-              db.prepare("UPDATE inventario_pendiente SET estado = 'movimiento', existencia_resultante = ? WHERE id = ?")
-                .run(resultante, fila.id);
-              if (stmt.productoLocal.get(fila.producto_id) && stmt.sucursalLocal.get(fila.sucursal_id)) {
-                stmt.upsertLocal.run(fila.producto_id, fila.sucursal_id,
-                  r2(hecho.existencia + pendienteDe(fila.producto_id, fila.sucursal_id)), hecho.minimo);
-              }
-            })();
-          } finally {
-            filasSincronizando.delete(clave);
-          }
+// Cuándo se vendió lo que está en la cola (o, si ya se descontó, cuándo se descontó), con la hora de la central
+const momentoDe = (fila) => (fila.momento
+  ? Date.parse(fila.momento)
+  : new Date(fila.creado.replace(' ', 'T')).getTime() + horaCentral() - Date.now());
+
+// Lee una tabla que las centrales sin actualizar todavía no tienen
+async function filasSiExiste(consulta) {
+  try {
+    return (await consultar(consulta)).data || [];
+  } catch (error) {
+    if (/^(PGRST205|PGRST204|42P01|42703)$/.test(error.codigo)) return [];
+    throw error;
+  }
+}
+
+// Productos que alguien contó o ajustó en la central mientras esos renglones esperaban para subir. Quien contó ya
+// vio en el estante lo que quedaba después de esas ventas: descontarlas otra vez dejaría de menos.
+// Regresa una función que dice de cada renglón: 'contado', 'por_decidir' (el conteo no se ha terminado) o ''.
+async function buscarConteos(filas) {
+  const conteos = new Map(); // producto:sucursal -> [{ hora, situacion }]
+  const anotar = (productoId, sucursalId, fecha, situacion) => {
+    const clave = `${Number(productoId)}:${Number(sucursalId)}`;
+    if (!conteos.has(clave)) conteos.set(clave, []);
+    conteos.get(clave).push({ hora: Date.parse(fecha), situacion });
+  };
+  const porDescontar = filas.filter((f) => f.estado === 'delta');
+  for (const sucursalId of new Set(porDescontar.map((f) => f.sucursal_id))) {
+    const suyas = porDescontar.filter((f) => f.sucursal_id === sucursalId);
+    const productos = idsValidos(suyas.map((f) => f.producto_id));
+    const desde = new Date(Math.min(...suyas.map(momentoDe))).toISOString();
+    // Ajustes y conteos sueltos ("Conteo físico: el sistema tenía 30 y se contaron 28")
+    const { data: ajustes } = await consultar(
+      sb().from('movimientos_inventario').select('producto_id,fecha').eq('sucursal_id', sucursalId).in('producto_id', productos)
+        .gte('fecha', desde).or('tipo.eq.ajuste,nota.like."Conteo físico:*"')
+    );
+    for (const m of ajustes || []) anotar(m.producto_id, sucursalId, m.fecha, 'contado');
+    // Inventario del turno o completo: la diferencia se ajusta hasta que se termina
+    const contados = await filasSiExiste(
+      sb().from('conteo_ultimos').select('producto_id').eq('sucursal_id', sucursalId).in('producto_id', productos).gte('contado', desde)
+    );
+    if (!contados.length) continue;
+    const renglones = await filasSiExiste(
+      sb().from('conteo_detalle').select('conteo_id,producto_id,contado_fecha,decision').eq('sucursal_id', sucursalId)
+        .in('producto_id', contados.map((c) => Number(c.producto_id))).gte('contado_fecha', desde)
+    );
+    const listas = renglones.length
+      ? await filasSiExiste(sb().from('conteos').select('id,estado').in('id', idsValidos(renglones.map((r) => r.conteo_id)))) : [];
+    const cancelados = new Set(listas.filter((c) => c.estado === 'cancelado').map((c) => Number(c.id)));
+    for (const r of renglones) {
+      if (cancelados.has(Number(r.conteo_id))) continue;
+      if (['cuadra', 'aprobado'].includes(r.decision)) anotar(r.producto_id, sucursalId, r.contado_fecha, 'contado');
+      else if (r.decision === 'pendiente') anotar(r.producto_id, sucursalId, r.contado_fecha, 'por_decidir');
+    }
+  }
+  return (fila) => {
+    const momento = momentoDe(fila);
+    const despues = (conteos.get(`${fila.producto_id}:${fila.sucursal_id}`) || []).filter((c) => c.hora >= momento);
+    return despues.find((c) => c.situacion === 'contado')?.situacion || despues[0]?.situacion || '';
+  };
+}
+
+// El renglón ya está en la existencia de la central: solo le falta quedar en el historial
+function marcarDescontado(fila, existencia, minimo, sufijo, momento) {
+  db.transaction(() => {
+    db.prepare("UPDATE inventario_pendiente SET estado = 'movimiento', existencia_resultante = ?, nota = ?, momento = ?, intento = NULL WHERE id = ?")
+      .run(existencia, `${fila.nota}${sufijo}`.trim(), momento, fila.id);
+    actualizarCopia(fila.producto_id, fila.sucursal_id, existencia, minimo);
+  })();
+}
+
+async function descontarPendiente(fila) {
+  const movimiento = { producto_id: fila.producto_id, sucursal_id: fila.sucursal_id, delta: r2(fila.delta), fijar: null, validar: false };
+  const hecho = await casCentral(
+    { producto_id: fila.producto_id, sucursal_id: fila.sucursal_id, minimo: null, movs: [movimiento] },
+    // Se guarda antes de mandarlo: ni una respuesta perdida ni un apagón lo descuentan dos veces
+    { validar: false, anotar: (intento) => stmt.anotarIntento.run(intento && JSON.stringify(dudaDe(intento, intento.final)), fila.id) }
+  );
+  marcarDescontado(fila, hecho.existencia, hecho.minimo, ' (sin conexión)', hecho.marca);
+}
+
+async function darPorContado(fila) {
+  const { data } = await consultar(
+    sb().from('inventario').select('existencia,minimo').eq('producto_id', fila.producto_id).eq('sucursal_id', fila.sucursal_id).limit(1)
+  );
+  const actual = (data && data[0]) || { existencia: 0, minimo: 0 };
+  marcarDescontado(fila, r2(actual.existencia), r2(actual.minimo), ` (sin conexión, ${YA_CONTADO})`, fila.momento);
+}
+
+// ¿El movimiento ya está en el historial de la central? (se mandó y se perdió la respuesta)
+async function yaRegistrado(fila) {
+  const { data } = await consultar(
+    sb().from('movimientos_inventario').select('*').eq('producto_id', fila.producto_id).eq('sucursal_id', fila.sucursal_id)
+      .eq('tipo', fila.tipo).eq('cantidad', fila.cantidad).gte('fecha', new Date(momentoDe(fila) - 120000).toISOString())
+      .order('id', { ascending: false }).limit(200)
+  );
+  return (data || []).some((m) => (m.nota || '') === (fila.nota || '')
+    && (m.existencia_resultante == null || fila.existencia_resultante == null || r2(m.existencia_resultante) === r2(fila.existencia_resultante)));
+}
+
+// Sube un renglón de la cola. Regresa false si se queda esperando: a que termine un conteo o a saber si ya entró.
+async function subirPendiente(fila, situacionDe) {
+  if (fila.estado === 'delta') {
+    const situacion = situacionDe(fila);
+    if (situacion === 'por_decidir') {
+      aplazados.set(fila.id, Date.now() + ESPERA_MS);
+      return false;
+    }
+    const clave = `${fila.producto_id}:${fila.sucursal_id}`;
+    filasSincronizando.add(clave);
+    try {
+      if (situacion === 'contado') await darPorContado(fila);
+      else {
+        const { desde } = JSON.parse(fila.intento || '{}');
+        if (fila.intento) await aclararIntentos(fila.producto_id, fila.sucursal_id, undefined, { adivinar: Date.now() - desde > LIMITE_DUDA_MS });
+        const sigue = stmt.renglonPendiente.get(fila.id);
+        if (sigue && sigue.intento) {
+          if (!desde) stmt.anotarIntento.run(JSON.stringify({ ...JSON.parse(sigue.intento), desde: Date.now() }), fila.id);
+          aplazados.set(fila.id, Date.now() + ESPERA_MS);
+          return false;
         }
-        await insertarMovimientosCentral([{
-          producto_id: fila.producto_id,
-          sucursal_id: fila.sucursal_id,
-          tipo: fila.tipo,
-          cantidad: fila.cantidad,
-          usuario_id: fila.usuario_id,
-          nota: fila.estado === 'delta' && fila.nota ? `${fila.nota} (sin conexión)` : fila.nota,
-          existencia_resultante: resultante,
-        }]);
-        db.prepare('DELETE FROM inventario_pendiente WHERE id = ?').run(fila.id);
-        enviados += 1;
+        if (sigue && sigue.estado === 'delta') await descontarPendiente(sigue);
+      }
+    } finally {
+      filasSincronizando.delete(clave);
+    }
+  }
+  aplazados.delete(fila.id);
+  const hecho = stmt.renglonPendiente.get(fila.id);
+  if (!hecho) return true; // era un reverso y no hizo falta
+  // Sin cantidad: el reverso de algo que no llegó al historial tampoco se anota
+  const seAnota = hecho.cantidad > 0 || hecho.tipo === 'ajuste';
+  const repetido = fila.estado === 'movimiento'; // ya se había mandado al historial, pero no se supo si llegó
+  if (seAnota && !(repetido && await yaRegistrado(hecho))) {
+    await insertarMovimientosCentral([{
+      producto_id: hecho.producto_id,
+      sucursal_id: hecho.sucursal_id,
+      tipo: hecho.tipo,
+      cantidad: hecho.cantidad,
+      usuario_id: hecho.usuario_id,
+      nota: hecho.nota,
+      existencia_resultante: hecho.existencia_resultante,
+      // Lo que se descontó antes queda con la hora en que se descontó, no con la de ahora
+      ...((repetido || fila.intento) && hecho.momento ? { fecha: hecho.momento } : {}),
+    }]);
+  }
+  stmt.borrarPendiente.run(hecho.id);
+  return true;
+}
+
+// Sube unos renglones de la cola. Nunca dos tandas a la vez: el mismo renglón se descontaría doble.
+let tandaEnCurso = Promise.resolve();
+
+function subirTanda(ids) {
+  const tanda = tandaEnCurso.then(async () => {
+    let enviados = 0;
+    let situacionDe = () => '';
+    // Se leen hasta aquí: la tanda anterior pudo haber subido alguno
+    const filas = ids.map((id) => stmt.renglonPendiente.get(id)).filter((f) => f && f.estado !== 'error');
+    try {
+      situacionDe = await buscarConteos(filas);
+    } catch (error) {
+      if (error.sinConexion) return { enviados, cortada: true };
+      console.error('No se pudieron revisar los conteos de la central:', error.message);
+    }
+    for (const fila of filas) {
+      try {
+        if (await subirPendiente(fila, situacionDe)) enviados += 1;
       } catch (error) {
-        if (error.sinConexion) break;
+        if (error.sinConexion) {
+          aplazados.set(fila.id, Date.now() + ESPERA_TRAS_CAIDA_MS);
+          return { enviados, cortada: true };
+        }
         db.prepare(
           `UPDATE inventario_pendiente SET intentos = intentos + 1, ultimo_error = ?,
              estado = CASE WHEN intentos + 1 >= ? THEN 'error' ELSE estado END
            WHERE id = ?`
         ).run(String(error.message || error).slice(0, 300), MAX_INTENTOS_SINCRONIZACION, fila.id);
       }
+    }
+    return { enviados, cortada: false };
+  });
+  tandaEnCurso = tanda.catch(() => {});
+  return tanda;
+}
+
+// todo: también lo que se había aplazado
+async function sincronizarPendientes({ todo = true } = {}) {
+  if (!modoCentral()) return { enviados: 0, pendientes: 0 };
+  if (sincronizando) return sincronizando;
+  sincronizando = (async () => {
+    let enviados = 0;
+    let ultimo = 0;
+    for (;;) {
+      const siguientes = stmt.siguientesPorSubir.all(ultimo, TAMANO_SUBIDA).map((f) => f.id);
+      if (!siguientes.length) break;
+      ultimo = siguientes[siguientes.length - 1];
+      const tanda = await subirTanda(todo ? siguientes : siguientes.filter((id) => !(aplazados.get(id) > Date.now())));
+      enviados += tanda.enviados;
+      if (tanda.cortada) break;
     }
     ultimaSincronizacion = new Date().toISOString();
     return { enviados, pendientes: contarPendientes() };
@@ -677,8 +996,17 @@ async function sincronizarPendientes() {
 
 function lanzarSincronizacion() {
   if (!modoCentral() || !centralDisponible() || sincronizando) return;
-  if (contarPendientes() === 0) return;
-  sincronizarPendientes().catch((error) => console.error('Error al sincronizar inventario:', error.message));
+  if (!stmt.porSubir.all().some((f) => !(aplazados.get(f.id) > Date.now()))) return;
+  sincronizarPendientes({ todo: false }).catch((error) => console.error('Error al sincronizar inventario:', error.message));
+}
+
+// Sube ya lo que esta computadora tenga por descontar de esos productos, sin esperar al resto de la cola
+async function subirLoDe(grupos) {
+  const ids = grupos.flatMap((g) => stmt.porDescontar.all(g.producto_id, g.sucursal_id)).map((f) => f.id);
+  for (const lote of lotes(ids, TAMANO_SUBIDA)) {
+    const { cortada } = await subirTanda(lote);
+    if (cortada) throw sinConexion();
+  }
 }
 
 function estadoSincronizacion() {
@@ -803,7 +1131,8 @@ async function kardex(productoId, { sucursalId = null, limite = 200 } = {}) {
   const pendientes = db
     .prepare(
       `SELECT id, producto_id, sucursal_id, tipo, cantidad, usuario_id, nota, creado AS fecha, estado
-       FROM inventario_pendiente WHERE producto_id = ? ${s ? 'AND sucursal_id = ?' : ''} ORDER BY id DESC`
+       FROM inventario_pendiente WHERE producto_id = ? ${s ? 'AND sucursal_id = ?' : ''}
+         AND (cantidad > 0 OR tipo = 'ajuste') ORDER BY id DESC`
     )
     .all(p, ...(s ? [s] : []))
     .map((f) => ({
@@ -885,7 +1214,7 @@ function iniciar() {
   };
   temporizadores = [
     setTimeout(refrescarTodo, 1500),
-    setInterval(() => lanzarSincronizacion(), 15000),
+    setInterval(lanzarSincronizacion, 15000),
     setInterval(refrescarTodo, 10 * 60 * 1000),
   ];
   for (const t of temporizadores) t.unref?.();
@@ -899,6 +1228,7 @@ module.exports = {
   asegurarSucursales,
   leerExistencias,
   existenciaDe,
+  existenciaEnCentral,
   conExistencias,
   preparar,
   aplicar,

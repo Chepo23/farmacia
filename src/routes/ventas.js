@@ -6,11 +6,13 @@ const cotizaciones = require('../cotizaciones');
 const { pendienteDe } = require('./prestamos');
 const bitacora = require('../bitacora');
 const { manejar, ErrorApp } = require('../central');
-const { aperturaVigente } = require('../caja');
+const { aperturaVigente, MONTO_MAXIMO } = require('../caja');
+const { resumenPendiente } = require('./cortes');
 
 const router = express.Router();
 
 const FORMAS_PAGO = ['efectivo', 'tarjeta', 'credito', 'dolar', 'mixto'];
+const CAMBIO_MAXIMO = 10000; // en pesos
 const redondear = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const redondearCantidad = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const pesos = (n) => `$${redondear(n).toFixed(2)}`;
@@ -20,8 +22,11 @@ const abajoDelCosto = (descripcion, costo) => ({
   codigo: 'ABAJO_DEL_COSTO',
 });
 
+// Un mayoreo abajo del costo no se aplica (ni con F11 ni por cantidad): se cobra el precio normal
+const mayoreoConGanancia = (p) => p.precio_mayoreo != null && Number(p.precio_mayoreo) + 0.005 >= (Number(p.precio_costo) || 0);
+
 const AVISO_SIN_CONEXION =
-  'Se vendió sin conexión con la central: el descuento de inventario se subirá solo en cuanto vuelva el internet.';
+  'Se vendió sin conexión con la central: el descuento de inventario se subirá solo en cuanto vuelva la conexión.';
 
 // Lo que debe un cliente: ventas a crédito no canceladas menos abonos
 function saldoCliente(clienteId) {
@@ -30,7 +35,7 @@ function saldoCliente(clienteId) {
       .prepare(
         `SELECT COALESCE((SELECT SUM(total) FROM ventas
                           WHERE cliente_id = ? AND forma_pago = 'credito' AND cancelada = 0), 0)
-              - COALESCE((SELECT SUM(monto) FROM abonos WHERE cliente_id = ?), 0) AS saldo`
+              - COALESCE((SELECT SUM(monto) FROM abonos WHERE cliente_id = ? AND cancelado = 0), 0) AS saldo`
       )
       .get(clienteId, clienteId).saldo
   );
@@ -43,12 +48,26 @@ function borrarVenta(ventaId) {
   })();
 }
 
+// renglón vendido -> { unidades, piezas, importe } que ya se devolvieron
+function devueltoDe(ventaId) {
+  const filas = db
+    .prepare(
+      `SELECT d.devuelve_detalle_id AS id, -SUM(COALESCE(d.cajas, d.cantidad)) AS unidades, -SUM(d.cantidad) AS piezas, -SUM(d.importe) AS importe
+       FROM venta_detalle d JOIN ventas v ON v.id = d.venta_id
+       WHERE v.devolucion_de = ? GROUP BY d.devuelve_detalle_id`
+    )
+    .all(ventaId);
+  return new Map(filas.map((f) => [f.id, { unidades: redondearCantidad(f.unidades), piezas: redondearCantidad(f.piezas), importe: redondear(f.importe) }]));
+}
+
 function cargarVenta(id) {
   const venta = db
     .prepare(
       `SELECT v.*, s.nombre AS sucursal, s.direccion, s.telefono, u.nombre AS cajero,
-              c.nombre AS cliente, c.telefono AS cliente_telefono, uc.nombre AS cancelada_por_nombre
+              c.nombre AS cliente, c.telefono AS cliente_telefono, uc.nombre AS cancelada_por_nombre,
+              vo.folio AS devolucion_de_folio
        FROM ventas v
+       LEFT JOIN ventas vo ON vo.id = v.devolucion_de
        JOIN sucursales s ON s.id = v.sucursal_id
        JOIN usuarios u ON u.id = v.usuario_id
        LEFT JOIN clientes c ON c.id = v.cliente_id
@@ -64,6 +83,10 @@ function cargarVenta(id) {
        WHERE d.venta_id = ? ORDER BY d.id`
     )
     .all(venta.id);
+  // Lo que ya se devolvió de cada renglón, en la unidad en que se vendió (piezas o cajas)
+  const devuelto = devueltoDe(venta.id);
+  for (const p of venta.partidas) p.devuelto = devuelto.get(p.id)?.unidades || 0;
+  venta.devoluciones = db.prepare('SELECT id, folio, fecha, -total AS total, forma_pago FROM ventas WHERE devolucion_de = ? ORDER BY id').all(venta.id);
   venta.articulos = redondearCantidad(venta.partidas.reduce((t, p) => t + p.cantidad, 0));
   // Lo que se ahorró: por mayoreo o cotización, o lo que se descontó al cambiar el precio en la venta
   venta.ahorro = redondear(
@@ -95,7 +118,7 @@ const coctelValido = (c) => Number.isInteger(Number(c.grupo))
 
 // Registrar una venta completa
 router.post('/', manejar(async (req, res) => {
-  const { partidas, forma_pago, pago, cliente_id, mayoreo, nota, pago_usd, pago_efectivo, cotizacion_id } = req.body || {};
+  const { partidas, forma_pago, pago, cliente_id, mayoreo, nota, pago_usd, pago_efectivo, cotizacion_id, total_esperado } = req.body || {};
   const sucursalId = Number(req.usuario.sucursal_id);
 
   if (!Array.isArray(partidas) || partidas.length === 0) {
@@ -118,6 +141,8 @@ router.post('/', manejar(async (req, res) => {
   // cóctel (las ampolletas de un mismo grupo se cobran juntas al precio del cóctel).
   const cantidadPorProducto = new Map();
   const ids = new Set();
+  // sin_existencia: el cajero tiene el producto en la mano aunque el sistema diga que no hay
+  const enLaMano = new Set(partidas.filter((p) => p && p.sin_existencia === true && !p.comun).map((p) => Number(p.producto_id)));
   for (const p of partidas) {
     const cantidad = Number(p.cantidad);
     if (!Number.isFinite(cantidad) || !(cantidad > 0)) return res.status(400).json({ error: 'Cantidad no válida' });
@@ -247,7 +272,7 @@ router.post('/', manejar(async (req, res) => {
     const totalProducto = cantidadPorProducto.get(producto.id) || cantidad;
     const conF11 = Boolean(mayoreo) || partidas.some((x) => Number(x.producto_id) === Number(producto.id) && x.mayoreo
       && !x.caja && !x.coctel && x.prestamo_detalle_id == null);
-    const aplicaMayoreo = producto.precio_mayoreo != null
+    const aplicaMayoreo = mayoreoConGanancia(producto)
       && (conF11 || (producto.cantidad_mayoreo > 0 && totalProducto >= producto.cantidad_mayoreo));
     let precio = aplicaMayoreo ? producto.precio_mayoreo : producto.precio_venta;
     const cotizado = cotizacion && cotizacion.vigente ? cotizacion.precios.get(producto.id) : null;
@@ -271,8 +296,9 @@ router.post('/', manejar(async (req, res) => {
       importe,
       usa_inventario: producto.usa_inventario && !prestamo ? 1 : 0,
       prestamo,
+      en_cero: p.en_cero === true,
       precio_manual: manual ? 1 : 0,
-      descuento: manual ? redondear((normal - precio) * cantidad) : 0,
+      descuento: manual && normal > 0 ? redondear((normal - precio) * cantidad) : 0,
       cambio_precio: manual ? { normal: redondear(normal), cobrado: precio, unidad: 'pieza' } : null,
     });
   }
@@ -293,6 +319,13 @@ router.post('/', manejar(async (req, res) => {
     if (!coctel || !coctel.es_coctel) return res.status(400).json({ error: 'Ese cóctel ya no está disponible' });
     if (g.renglones.length < 2) return res.status(400).json({ error: 'Un cóctel lleva por lo menos dos productos' });
     const precioCoctel = redondear(coctel.precio_venta);
+    const costoCoctel = redondear(g.renglones.reduce((t, r) => t + (Number(r.costo_unitario) || 0) * r.cantidad, 0));
+    if (precioCoctel + 0.005 < costoCoctel) {
+      return res.status(400).json({
+        error: `El cóctel de ${pesos(precioCoctel)} no se puede vender abajo del costo: lo que lleva cuesta ${pesos(costoCoctel)}`,
+        codigo: 'ABAJO_DEL_COSTO',
+      });
+    }
     const normal = g.renglones.reduce((t, r) => t + r.importe, 0);
     let repartido = 0;
     g.renglones.forEach((r, i) => {
@@ -308,6 +341,30 @@ router.post('/', manejar(async (req, res) => {
     });
   }
   const total = redondear(renglones.reduce((t, r) => t + r.importe, 0));
+  if (total > MONTO_MAXIMO) {
+    return res.status(400).json({
+      error: `Revisa la venta: ${pesos(total)} no puede ser el total (¿se escaneó un código en un precio o en una cantidad?)`,
+    });
+  }
+  // El total que el cajero tiene en la pantalla (y ya le dijo al cliente). Si un precio cambió mientras se
+  // armaba la venta no se guarda otra cantidad: la caja pone los precios de hoy y le vuelve a preguntar.
+  if (total_esperado != null && Math.abs(Number(total_esperado) - total) >= 0.005) {
+    return res.status(409).json({
+      error: `Cambió un precio: la venta era de ${pesos(total_esperado)} y ahora es de ${pesos(total)}`,
+      codigo: 'PRECIO_CAMBIO',
+      total,
+      cotizacion: cotizacion ? { vigente: cotizacion.vigente } : null,
+    });
+  }
+  // Nada sale en $0 por descuido: el cajero le pone precio en la venta o confirma que no se cobra
+  const enCero = renglones.filter((r) => !r.coctel && !(r.precio_unitario > 0));
+  const sinConfirmar = enCero.find((r) => !r.en_cero);
+  if (sinConfirmar) {
+    return res.status(400).json({
+      error: `"${sinConfirmar.descripcion}" no tiene precio: ponle uno con doble clic en el precio`,
+      codigo: 'SIN_PRECIO',
+    });
+  }
 
   // Cálculo del pago según la forma elegida
   let pagoNum = Number(pago) || 0;
@@ -345,12 +402,19 @@ router.post('/', manejar(async (req, res) => {
   } else {
     pagoNum = total; // tarjeta y crédito se cobran exactos
   }
+  // Nadie da tanto cambio: es el código de un producto que se escaneó en el campo del pago
+  if (cambio > CAMBIO_MAXIMO) {
+    return res.status(400).json({
+      error: `Revisa el pago: ${pesos(pagoNum)} no puede ser para una venta de ${pesos(total)} (¿se escaneó un producto en ese campo?)`,
+      codigo: 'PAGO_EXCESIVO',
+    });
+  }
 
   if (forma_pago === 'credito') {
     const cliente = db.prepare('SELECT * FROM clientes WHERE id = ? AND activo = 1').get(cliente_id);
     if (!cliente) return res.status(400).json({ error: 'Cliente no encontrado' });
     if (!cliente.credito_autorizado) {
-      return res.status(400).json({ error: 'El cliente no tiene crédito autorizado' });
+      return res.status(400).json({ error: 'El cliente no tiene crédito autorizado (lo autoriza un administrador)' });
     }
     const saldo = saldoCliente(cliente.id);
     if (cliente.limite_credito > 0 && saldo + total > cliente.limite_credito + 0.005) {
@@ -361,7 +425,7 @@ router.post('/', manejar(async (req, res) => {
   }
 
   // La cotización se aparta antes de guardar la venta, así dos cajas no la cobran dos veces
-  if (cotizacion) await conCotizacion(() => cotizaciones.apartar(cotizacion.id, req.usuario));
+  const marca = cotizacion ? await conCotizacion(() => cotizaciones.apartar(cotizacion.id, req.usuario)) : null;
   const notaVenta = [cotizacion ? `Cotización folio ${cotizacion.folio}${cotizacion.cliente ? ` · ${cotizacion.cliente}` : ''}` : '',
     String(nota || '').trim()].filter(Boolean).join(' · ').slice(0, 300);
 
@@ -375,12 +439,13 @@ router.post('/', manejar(async (req, res) => {
       const id = db
         .prepare(
           `INSERT INTO ventas (folio, sucursal_id, usuario_id, cliente_id, forma_pago, total, pago, cambio,
-             pago_usd, tipo_cambio, pago_efectivo, pago_tarjeta, nota)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             pago_usd, tipo_cambio, pago_efectivo, pago_tarjeta, nota, cotizacion, impresiones)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
         )
         .run(
           siguiente, sucursalId, req.usuario.id, forma_pago === 'credito' ? Number(cliente_id) : null,
-          forma_pago, total, pagoNum, cambio, pagoUsd, tipoCambio, pagoEfectivo, pagoTarjeta, notaVenta
+          forma_pago, total, pagoNum, cambio, pagoUsd, tipoCambio, pagoEfectivo, pagoTarjeta, notaVenta,
+          cotizacion ? JSON.stringify({ id: cotizacion.id, folio: cotizacion.folio, marca }) : null
         ).lastInsertRowid;
       const insDetalle = db.prepare(
         `INSERT INTO venta_detalle (venta_id, producto_id, descripcion, cantidad, precio_unitario, costo_unitario,
@@ -408,7 +473,7 @@ router.post('/', manejar(async (req, res) => {
       return { ventaId: id, folio: siguiente };
     })();
   } catch (error) {
-    if (cotizacion) await cotizaciones.liberar(cotizacion.id);
+    if (cotizacion) await cotizaciones.soltar(cotizacion.id, marca);
     throw error;
   }
   const { ventaId, folio } = guardada;
@@ -425,22 +490,39 @@ router.post('/', manejar(async (req, res) => {
     tipo: 'venta',
     cantidad,
     nota: `Venta folio ${folio}`,
+    validar: !enLaMano.has(Number(productoId)),
   }));
   let plan;
+  let existencias = [];
   try {
     plan = await inventario.preparar(movimientos, { usuarioId: req.usuario.id, permitirSinConexion: true });
   } catch (error) {
     borrarVenta(ventaId);
-    if (cotizacion) await cotizaciones.liberar(cotizacion.id);
+    if (cotizacion) await cotizaciones.soltar(cotizacion.id, marca);
     throw error;
   }
   try {
-    db.transaction(() => plan.aplicarLocal())();
+    existencias = db.transaction(() => plan.aplicarLocal())();
   } catch (error) {
     borrarVenta(ventaId);
     await plan.revertir();
-    if (cotizacion) await cotizaciones.liberar(cotizacion.id);
+    if (cotizacion) await cotizaciones.soltar(cotizacion.id, marca);
     throw error;
+  }
+  // Se vendió más de lo que había en el sistema: el jefe lo ve para que se cuente ese producto
+  const deMas = existencias.filter((e) => e.existencia < -0.0005).map((e) => {
+    const vendido = porProducto.get(e.producto_id);
+    return { producto_id: e.producto_id, producto: productos.get(e.producto_id).descripcion, habia: redondearCantidad(e.existencia + vendido), vendido };
+  });
+  if (deMas.length) {
+    bitacora.registrar({
+      usuario: req.usuario,
+      sucursal_id: sucursalId,
+      tipo: 'venta_sin_existencia',
+      descripcion: `Folio ${folio}: ${deMas.map((d) => `${d.producto} (en el sistema había ${d.habia} y se vendió ${d.vendido})`).join(', ')}`,
+      detalle: { venta_id: ventaId, folio, renglones: deMas },
+      alerta: true,
+    });
   }
   // Los precios cambiados en la venta quedan en el registro de cambios (el jefe los ve)
   const cambiados = renglones.filter((r) => r.cambio_precio);
@@ -451,7 +533,7 @@ router.post('/', manejar(async (req, res) => {
       usuario: req.usuario,
       sucursal_id: sucursalId,
       tipo: 'precio_en_venta',
-      descripcion: `Folio ${folio}: ${cambiados.map((r) => `${r.descripcion} ${pesos(r.cambio_precio.normal)} → ${pesos(r.cambio_precio.cobrado)}`
+      descripcion: `Folio ${folio}: ${cambiados.map((r) => `${r.descripcion} ${r.cambio_precio.normal > 0 ? pesos(r.cambio_precio.normal) : 'sin precio'} → ${pesos(r.cambio_precio.cobrado)}`
         + `${r.cambio_precio.unidad === 'caja' ? ' la caja' : ''}${cajasDe(r) !== 1 ? ` (${cajasDe(r)})` : ''}`).join(', ')}`
         + `${descuento > 0 ? `; descuento ${pesos(descuento)}` : descuento < 0 ? `; ${pesos(-descuento)} más caro` : ''}`,
       detalle: {
@@ -460,13 +542,23 @@ router.post('/', manejar(async (req, res) => {
         descuento,
         renglones: cambiados.map((r) => ({ producto: r.descripcion, cantidad: cajasDe(r), ...r.cambio_precio })),
       },
-      alerta: descuento > 0.005,
+      alerta: descuento > 0.005 || cambiados.some((r) => !(r.cambio_precio.normal > 0)), // a ese producto le falta su precio
+    });
+  }
+  if (enCero.length) {
+    bitacora.registrar({
+      usuario: req.usuario,
+      sucursal_id: sucursalId,
+      tipo: 'venta_en_cero',
+      descripcion: `Folio ${folio}: no se cobró ${enCero.map((r) => `${r.descripcion}${r.cantidad !== 1 ? ` (${r.cantidad})` : ''}`).join(', ')}`,
+      detalle: { venta_id: ventaId, folio, renglones: enCero.map((r) => ({ producto: r.descripcion, cantidad: r.cantidad })) },
+      alerta: true,
     });
   }
 
   if (cotizacion) {
     // La venta ya quedó: si no se puede anotar el folio, la cotización igual queda como vendida
-    await cotizaciones.confirmarVenta(cotizacion.id, folio).catch((error) => {
+    await cotizaciones.confirmarVenta(cotizacion.id, marca, folio).catch((error) => {
       console.error('No se pudo anotar el folio de venta en la cotización:', error.message);
     });
   }
@@ -487,23 +579,37 @@ router.post('/', manejar(async (req, res) => {
 // Última venta de la sucursal (para reimprimir el último ticket)
 router.get('/ultima', (req, res) => {
   const venta = db
-    .prepare('SELECT id FROM ventas WHERE sucursal_id = ? ORDER BY id DESC LIMIT 1')
+    .prepare('SELECT id FROM ventas WHERE sucursal_id = ? AND devolucion_de IS NULL ORDER BY id DESC LIMIT 1')
     .get(req.usuario.sucursal_id);
   if (!venta) return res.status(404).json({ error: 'Todavía no hay ventas en esta sucursal' });
   res.json(venta);
 });
 
-// Datos completos de una venta (para reimprimir ticket o consultar)
-router.get('/:id', (req, res) => {
+function ventaPermitida(req) {
   const venta = cargarVenta(req.params.id);
-  if (!venta) return res.status(404).json({ error: 'Venta no encontrada' });
+  if (!venta) throw new ErrorApp('Venta no encontrada', { status: 404 });
   if (venta.sucursal_id !== Number(req.usuario.sucursal_id) && !(req.usuario.rol === 'admin' && req.usuario.es_central)) {
-    return res.status(403).json({ error: 'Esa venta es de otra sucursal' });
+    throw new ErrorApp('Esa venta es de otra sucursal', { status: 403 });
   }
-  res.json(venta);
-});
+  return venta;
+}
 
-// Cancelar una venta del turno (todavía sin corte): la mercancía regresa al inventario
+// Datos completos de una venta
+router.get('/:id', manejar(async (req, res) => {
+  res.json(ventaPermitida(req));
+}));
+
+// Se va a imprimir su ticket: regresa la venta y si es una copia (ya se había impreso). Si la impresora falló
+// (fallo: true), esa vez no cuenta.
+router.post('/:id/impresion', manejar(async (req, res) => {
+  const venta = ventaPermitida(req);
+  const fallo = Boolean(req.body && req.body.fallo);
+  db.prepare('UPDATE ventas SET impresiones = MAX(0, COALESCE(impresiones, 1) + ?) WHERE id = ?').run(fallo ? -1 : 1, venta.id);
+  res.json({ ...venta, copia: venta.impresiones == null || venta.impresiones > 0 });
+}));
+
+// Cancelar una venta del turno (todavía sin corte): la mercancía regresa al inventario y, si se cobró con una
+// cotización, esta vuelve a quedar por cobrar
 router.post('/:id/cancelar', manejar(async (req, res) => {
   const venta = db.prepare('SELECT * FROM ventas WHERE id = ?').get(req.params.id);
   if (!venta) return res.status(404).json({ error: 'Venta no encontrada' });
@@ -511,8 +617,12 @@ router.post('/:id/cancelar', manejar(async (req, res) => {
     return res.status(403).json({ error: 'Solo se pueden cancelar ventas de tu sucursal' });
   }
   if (venta.cancelada) return res.status(400).json({ error: 'Esta venta ya estaba cancelada' });
+  if (venta.devolucion_de) return res.status(400).json({ error: 'Una devolución no se cancela: si el cliente se lo lleva otra vez, cóbralo de nuevo' });
   if (venta.corte_id) {
-    return res.status(400).json({ error: 'Esta venta ya entró en un corte de caja; ya no se puede cancelar' });
+    return res.status(400).json({ error: 'Esta venta ya entró en un corte de caja; ya no se puede cancelar. Usa Devolver productos' });
+  }
+  if (db.prepare('SELECT 1 FROM ventas WHERE devolucion_de = ?').get(venta.id)) {
+    return res.status(400).json({ error: 'De esta venta ya se devolvió algo: usa Devolver productos para lo que falta' });
   }
   const motivo = String(req.body?.motivo || '').trim().slice(0, 300);
   if (!motivo) return res.status(400).json({ error: 'Escribe el motivo de la cancelación' });
@@ -522,7 +632,8 @@ router.post('/:id/cancelar', manejar(async (req, res) => {
     .prepare(
       `UPDATE ventas SET cancelada = 1, cancelada_por = ?, cancelada_fecha = datetime('now', 'localtime'),
          motivo_cancelacion = ?
-       WHERE id = ? AND cancelada = 0 AND corte_id IS NULL`
+       WHERE id = ? AND cancelada = 0 AND corte_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM ventas dv WHERE dv.devolucion_de = ventas.id)`
     )
     .run(req.usuario.id, motivo, venta.id).changes;
   if (!tomada) return res.status(400).json({ error: 'La venta ya fue cancelada o ya entró en un corte' });
@@ -559,16 +670,140 @@ router.post('/:id/cancelar', manejar(async (req, res) => {
         db.prepare('UPDATE prestamo_detalle SET cobrado = MAX(0, cobrado - ?) WHERE id = ?').run(l.cantidad, l.prestamo_detalle_id);
         db.prepare("UPDATE prestamo_movimientos SET anulado = 1 WHERE venta_id = ? AND detalle_id = ? AND tipo = 'cobro'").run(venta.id, l.prestamo_detalle_id);
         db.prepare('UPDATE prestamos SET subir = 1 WHERE id = (SELECT prestamo_id FROM prestamo_detalle WHERE id = ?)').run(l.prestamo_detalle_id);
+        // Vuelve a deber ese producto: si ya lo habían dado de baja, regresa a la lista de clientes
+        db.prepare(
+          `UPDATE clientes SET activo = 1 WHERE activo = 0 AND id =
+             (SELECT p.cliente_id FROM prestamos p JOIN prestamo_detalle d ON d.prestamo_id = p.id WHERE d.id = ?)`
+        ).run(l.prestamo_detalle_id);
       }
     })();
   }
+  const cotizacion = venta.cotizacion ? JSON.parse(venta.cotizacion) : null;
+  const disponible = cotizacion && await cotizaciones.soltar(cotizacion.id, cotizacion.marca);
   bitacora.registrar({
     usuario: req.usuario, sucursal_id: venta.sucursal_id, tipo: 'venta_cancelada',
-    descripcion: `Folio ${venta.folio} por $${Number(venta.total).toFixed(2)} (${venta.forma_pago}): ${motivo}`,
+    descripcion: `Folio ${venta.folio} por $${Number(venta.total).toFixed(2)} (${venta.forma_pago}): ${motivo}`
+      + `${cotizacion ? ` · la cotización folio ${cotizacion.folio} vuelve a quedar por cobrar` : ''}`,
     detalle: { venta_id: venta.id, folio: venta.folio, total: venta.total, forma_pago: venta.forma_pago, motivo, vendio: venta.usuario_id },
     alerta: true,
   });
-  res.json({ ok: true, venta: cargarVenta(venta.id) });
+  res.json({
+    ok: true, venta: cargarVenta(venta.id), cotizacion: cotizacion ? { id: cotizacion.id, folio: cotizacion.folio, disponible } : null,
+  });
+}));
+
+// Devolver uno o varios productos de una venta, también de otro día (aunque ya tenga su corte). Se guarda como
+// una venta en negativo de hoy: el dinero sale de la caja de hoy en efectivo, o si fue a crédito se descuenta de
+// lo que debe el cliente. El corte de aquel día no cambia.
+//   partidas: [{ detalle_id, cantidad }] (en piezas, o en cajas si se vendió por caja), motivo,
+//   al_anaquel: false si no se puede volver a vender (abierto o dañado): entra y sale del inventario
+router.post('/:id/devolver', manejar(async (req, res) => {
+  const venta = db.prepare('SELECT * FROM ventas WHERE id = ?').get(req.params.id);
+  if (!venta) return res.status(404).json({ error: 'Venta no encontrada' });
+  const sucursalId = Number(req.usuario.sucursal_id);
+  if (venta.sucursal_id !== sucursalId) return res.status(403).json({ error: 'Solo se puede devolver lo que vendió tu sucursal' });
+  if (venta.cancelada) return res.status(400).json({ error: 'Esta venta está cancelada: ya se devolvió completa' });
+  if (venta.devolucion_de) return res.status(400).json({ error: 'Esta ya es una devolución' });
+  const motivo = String(req.body?.motivo || '').trim().slice(0, 200);
+  if (!motivo) return res.status(400).json({ error: 'Escribe el motivo de la devolución' });
+  const pedidas = Array.isArray(req.body?.partidas) ? req.body.partidas : [];
+  if (!pedidas.length || pedidas.length > 500) return res.status(400).json({ error: 'Elige qué productos se devuelven' });
+  if (new Set(pedidas.map((p) => Number(p?.detalle_id))).size !== pedidas.length) return res.status(400).json({ error: 'Un producto viene repetido en la devolución' });
+  if (!aperturaVigente(req.sesionToken, sucursalId)) {
+    return res.status(400).json({ error: 'Registra la apertura de caja antes de hacer una devolución', codigo: 'SIN_APERTURA' });
+  }
+  const aCredito = venta.forma_pago === 'credito';
+  const alAnaquel = req.body?.al_anaquel !== false;
+
+  // Se revisa y se guarda en un solo paso, así dos clics no devuelven lo mismo dos veces
+  const hecha = db.transaction(() => {
+    const devuelto = devueltoDe(venta.id);
+    const renglones = pedidas.map((p) => {
+      const d = db
+        .prepare(
+          `SELECT d.*, COALESCE(d.descuenta_inventario, p.usa_inventario, 0) AS salio, p.usa_inventario
+           FROM venta_detalle d LEFT JOIN productos p ON p.id = d.producto_id WHERE d.id = ? AND d.venta_id = ?`
+        )
+        .get(Number(p?.detalle_id), venta.id);
+      if (!d) throw new ErrorApp('Ese producto no es de esta venta');
+      if (d.coctel) throw new ErrorApp(`"${d.descripcion}" va en un cóctel: no se devuelve por separado`);
+      const cantidad = redondearCantidad(p.cantidad);
+      if (!(cantidad > 0)) throw new ErrorApp(`Cantidad no válida de "${d.descripcion}"`);
+      if (d.cajas && !Number.isInteger(cantidad)) throw new ErrorApp('Las cajas se devuelven completas');
+      const ya = devuelto.get(d.id) || { unidades: 0, piezas: 0, importe: 0 };
+      const vendidas = d.cajas || d.cantidad;
+      const quedan = redondearCantidad(vendidas - ya.unidades);
+      if (cantidad > quedan + 0.0005) {
+        throw new ErrorApp(quedan > 0 ? `De "${d.descripcion}" solo se pueden devolver ${quedan}` : `"${d.descripcion}" ya se había devuelto`);
+      }
+      // Con lo último se regresa lo que falta, para que los centavos cuadren con lo que se cobró
+      const todo = cantidad >= quedan - 0.0005;
+      const falta = redondear(d.importe - ya.importe);
+      return {
+        d, cantidad,
+        piezas: todo ? redondearCantidad(d.cantidad - ya.piezas) : redondearCantidad((d.cantidad / vendidas) * cantidad),
+        importe: todo ? falta : Math.min(falta, redondear((d.importe / vendidas) * cantidad)),
+        // Lo que se cobró de un préstamo no salió del inventario con la venta, pero ahora sí entra
+        entra: d.producto_id !== catalogo.ID_ARTICULO_COMUN && (d.prestamo_detalle_id != null ? d.usa_inventario === 1 : d.salio === 1),
+      };
+    });
+    const total = redondear(renglones.reduce((t, r) => t + r.importe, 0));
+    if (!(total > 0)) throw new ErrorApp('Eso no se cobró: no hay dinero que devolver');
+    if (!aCredito) {
+      const disponible = resumenPendiente(sucursalId).efectivo_esperado;
+      if (total > disponible + 0.005) {
+        throw new ErrorApp(`No hay tanto efectivo en caja para devolver ${pesos(total)} (se esperan ${pesos(disponible)})`, { codigo: 'SIN_EFECTIVO' });
+      }
+    }
+    const folio = db.prepare('SELECT COALESCE(MAX(folio), 0) + 1 AS f FROM ventas WHERE sucursal_id = ?').get(sucursalId).f;
+    const id = db
+      .prepare(
+        `INSERT INTO ventas (folio, sucursal_id, usuario_id, cliente_id, forma_pago, total, pago, cambio, nota, impresiones, devolucion_de)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)`
+      )
+      .run(folio, sucursalId, req.usuario.id, aCredito ? venta.cliente_id : null, aCredito ? 'credito' : 'efectivo', -total, -total,
+        `Devolución de la venta folio ${venta.folio}: ${motivo}`, venta.id).lastInsertRowid;
+    const insertar = db.prepare(
+      `INSERT INTO venta_detalle (venta_id, producto_id, descripcion, cantidad, precio_unitario, costo_unitario, importe,
+         descuenta_inventario, precio_lista, cajas, devuelve_detalle_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of renglones) {
+      insertar.run(id, r.d.producto_id, r.d.descripcion, -r.piezas, r.d.precio_unitario, r.d.costo_unitario, -r.importe,
+        r.entra ? 1 : 0, r.d.precio_unitario, r.d.cajas ? -r.cantidad : null, r.d.id);
+    }
+    return { id: Number(id), folio, total, renglones };
+  })();
+
+  const entradas = new Map();
+  for (const r of hecha.renglones) if (r.entra) entradas.set(r.d.producto_id, redondearCantidad((entradas.get(r.d.producto_id) || 0) + r.piezas));
+  const nota = `Devolución de la venta folio ${venta.folio}`;
+  const movimientos = [...entradas].flatMap(([productoId, cantidad]) => {
+    const m = { producto_id: productoId, sucursal_id: sucursalId, cantidad, validar: false };
+    return [{ ...m, tipo: 'entrada', nota }, ...(alAnaquel ? [] : [{ ...m, tipo: 'salida', nota: `${nota}: no se puede volver a vender` }])];
+  });
+  try {
+    await inventario.aplicar(movimientos, { usuarioId: req.usuario.id, permitirSinConexion: true });
+  } catch (error) {
+    borrarVenta(hecha.id);
+    throw error;
+  }
+
+  const saldo = aCredito ? saldoCliente(venta.cliente_id) : null;
+  bitacora.registrar({
+    usuario: req.usuario, sucursal_id: sucursalId, tipo: 'devolucion',
+    descripcion: `${pesos(hecha.total)} ${aCredito ? 'descontados de la cuenta del cliente' : 'en efectivo'} de la venta folio ${venta.folio}`
+      + `${venta.fecha.slice(0, 10) === new Date().toLocaleDateString('sv-SE') ? '' : ` del ${venta.fecha.slice(0, 10)}`}: `
+      + `${hecha.renglones.map((r) => `${r.cantidad} ${r.d.cajas ? 'caja(s) de ' : ''}${r.d.descripcion}`).join(', ')}. ${motivo}`
+      + `${alAnaquel ? '' : ' · no se puede volver a vender'}`,
+    detalle: {
+      venta_id: venta.id, folio: venta.folio, devolucion_id: hecha.id, devolucion_folio: hecha.folio, total: hecha.total, forma_pago: venta.forma_pago,
+      motivo, vendio: venta.usuario_id, al_anaquel: alAnaquel,
+      renglones: hecha.renglones.map((r) => ({ producto: r.d.descripcion, cantidad: r.cantidad, importe: r.importe })),
+    },
+    alerta: true,
+  });
+  res.json({ ok: true, id: hecha.id, folio: hecha.folio, total: hecha.total, a_credito: aCredito, saldo_cliente: saldo });
 }));
 
 // Ventas del día de la sucursal del usuario
@@ -577,7 +812,8 @@ router.get('/', (req, res) => {
   const ventas = db
     .prepare(
       `SELECT v.id, v.folio, v.fecha, v.forma_pago, v.total, v.pago, v.cambio, v.pago_usd, v.pago_efectivo,
-              v.pago_tarjeta, v.cancelada, v.corte_id, v.nota,
+              v.pago_tarjeta, v.cancelada, v.corte_id, v.nota, v.devolucion_de,
+              (SELECT -SUM(dv.total) FROM ventas dv WHERE dv.devolucion_de = v.id) AS devuelto,
               u.nombre AS cajero, c.nombre AS cliente,
               (SELECT COALESCE(SUM(d.cantidad), 0) FROM venta_detalle d WHERE d.venta_id = v.id) AS articulos
        FROM ventas v

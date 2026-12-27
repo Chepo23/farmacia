@@ -15,7 +15,7 @@ Windows.
 
 ## 1. Instalar
 
-1. Busca el instalador **`Farmacia-Instalador-1.0.13.exe`** en la carpeta `dist-escritorio` del sistema.
+1. Busca el instalador **`Farmacia-Instalador-1.0.14.exe`** en la carpeta `dist-escritorio` del sistema.
    Como está en OneDrive, en otra computadora puedes descargarlo desde OneDrive, o pasarlo con una USB.
 2. Ábrelo. La primera vez Windows puede mostrar **"Windows protegió su PC"** (el programa no tiene
    una firma digital de pago): toca **Más información → Ejecutar de todas formas**.
@@ -128,6 +128,13 @@ conexión reinicia el sistema, así que termina primero la venta.
 > sucursal; en *Pendientes* se ven los apoyos en camino; en la central también reciben con el celular los
 > administradores) y **copia diaria de la central** en cada computadora (sección 4). No necesita cambios en
 > la base central ni en la función del celular; sí hay que subir otra vez la app del celular.
+> Versión 1.0.14: arreglos de la caja. **Escanear** ya no pierde ni junta códigos; si **la central falla** se
+> sigue cobrando; el inventario no se descuenta dos veces cuando vuelve la conexión; avisa si **se olvidó el
+> corte**; la búsqueda encuentra sin acentos y con las palabras en cualquier orden; los **dólares** se cuentan en
+> el corte. Nuevo: **Devolver productos**, vender lo que el sistema marca en cero si se tiene en la mano, corregir
+> la apertura de la caja y cancelar un abono equivocado. El **crédito** lo autoriza solo un administrador. Todo
+> está explicado aquí abajo. **Antes de instalarla, haz el corte en cada farmacia.** No necesita cambios en la base
+> central; sí hay que publicar otra vez la función del celular y subir la app (ver [celular.md](celular.md)).
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.
@@ -141,6 +148,30 @@ conexión reinicia el sistema, así que termina primero la venta.
 - **Después del corte** la caja queda cerrada: si llega un cliente se puede armar su venta y dejarla
   en su pestaña. Para cobrar, el programa pide abrir la caja otra vez (fondo y tipo de cambio); se
   puede cancelar si solo se quería dejar la venta. También está el botón **Abrir caja**.
+- **Abrir la caja:** se escribe el fondo (si abre sin dinero, 0) y a cuánto está el dólar; si no se parece a lo de la
+  vez pasada, pregunta si está bien. Si se escribió mal, se arregla en **Corte (F7)** con **Corregir**, junto al fondo.
+- **Si hubo ventas en dólares**, en el corte también se cuentan los dólares (si no hay, 0).
+- **Si se olvidó el corte**, al día siguiente el programa avisa desde cuándo está abierta la caja y
+  pregunta antes de cobrar: **Hacer el corte** (se cuenta el dinero y después se abre la caja de hoy) o
+  **Seguir con ese turno** (lo de los dos días sale en un solo corte). También pregunta si la
+  computadora se quedó prendida toda la noche. Al que cierra después de la medianoche no le pregunta
+  mientras su turno no lleve 10 horas abierto.
+- **Escanear con la ventana Cobrar abierta** agrega ese producto a la venta: la ventana se cierra y se
+  vuelve a cobrar (**F12**) con el total nuevo. *Venta realizada* no hace falta cerrarla: se quita sola
+  al escanear lo del siguiente cliente.
+- **Si cambia un precio con la venta ya en la pantalla**, al cobrar el programa dice cuál, cuánto era y cuánto es, y
+  pregunta antes de guardar.
+- **Producto sin precio** (está en $0.00): al cobrar pregunta si se le pone precio solo en esa venta o si no se cobra. En
+  los dos casos le queda avisado al jefe.
+- **El sistema dice que no hay, pero lo tienes en la mano:** sí se puede vender. El renglón dice cuánto hay en el sistema y
+  al jefe le llega un aviso para que se cuente.
+- **Devolver un producto:** en **Ventas del día**, elige la venta (con *Del día* se buscan las de otros días) y toca
+  **Devolver productos**: cuántos, por qué y si se puede volver a vender. El programa dice cuánto dinero entregar. Se hace
+  en la computadora donde se vendió. **Cancelar venta** sigue siendo para quitar la venta completa antes del corte.
+- **Crédito a clientes:** lo autoriza un administrador. También es el único que puede cancelar un abono equivocado.
+- **Reimprimir:** el primer ticket de cada venta es el original; los demás dicen **COPIA**.
+- **Sin internet** se sigue cobrando igual. Lo primero que se escanee cuando se va la conexión puede tardar unos 3
+  segundos; lo demás ya no espera.
 
 ## 6. Versiones nuevas
 

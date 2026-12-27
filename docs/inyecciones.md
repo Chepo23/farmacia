@@ -32,7 +32,8 @@ inyectables después de poner las cajas.
 - Para vender la **caja completa**, toca en ese renglón **Vender caja c/3 · $80**. El renglón queda en
   cajas (la cantidad son cajas) y descuenta las 3 piezas. Para regresarlo a suelta toca **Vender suelta**.
 - Si se lleva una caja y una suelta, escanea otra vez: la suelta queda en otro renglón.
-- La existencia se revisa en piezas: con 4 ampolletas no deja vender 2 cajas (serían 6).
+- La existencia se revisa en piezas: con 4 ampolletas, al vender 2 cajas (serían 6) avisa que en el sistema no alcanzan.
+  Si las tienes en la mano sí se venden, y el jefe recibe un aviso.
 
 **Al recibir con el celular:** cada escaneo de la caja suma **sus 3 piezas**; los botones **+** y **−**
 suben o bajan de caja en caja. Con *Preguntar la cantidad al escanear*, pregunta **cuántas cajas** llegaron.

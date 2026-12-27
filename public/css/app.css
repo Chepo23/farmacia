@@ -404,11 +404,13 @@ button { cursor: pointer; }
 .tabla .num, .tabla-simple .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* ---------- Pantalla de venta ---------- */
+/* Ocupa justo la pantalla: en un ticket largo se recorre la tabla, sin perder de vista el código ni el total */
 .zona-venta {
   display: flex;
   gap: 18px;
   align-items: stretch;
-  min-height: calc(100vh - 164px);
+  height: calc(100vh - 151px);
+  min-height: 420px;
 }
 .captura-venta {
   flex: 1;
@@ -445,10 +447,12 @@ button { cursor: pointer; }
   color: var(--sage-dark);
 }
 .captura-venta .contenedor-tabla {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 0;
+  min-height: 150px;
   overflow-y: auto;
 }
+.tabla-venta thead th { position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -1px 0 var(--line); }
+.tabla-venta tbody tr { scroll-margin-top: 44px; } /* que no quede debajo del encabezado */
 .tabla-venta td { font-size: 15px; padding: 10px 12px; }
 .tabla-venta .col-cant { width: 110px; }
 .tabla-venta td.col-importe {
@@ -538,7 +542,15 @@ button { cursor: pointer; }
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-y: auto;
   box-shadow: var(--shadow);
+}
+/* Monitores bajitos o la ventana sin pantalla completa: que quepan todos los botones */
+@media (max-height: 767px) and (min-width: 901px) {
+  .panel-total { padding: 12px 18px; gap: 7px; }
+  .panel-total .total-grande { font-size: 40px; }
+  .panel-total .boton { padding-block: 9px; }
+  .panel-total .boton.grande { padding-block: 13px; }
 }
 .etiqueta-total {
   color: var(--text-soft);
@@ -1098,6 +1110,7 @@ button.sup-chip:hover { border-color: var(--sage); }
 /* ---------- Diálogo encima de la ventana abierta ---------- */
 .fondo-dialogo { z-index: 90; background: rgba(6, 30, 40, 0.5); padding-top: 14vh; }
 .modal.dialogo { width: min(460px, 92vw); }
+.modal.dialogo.ancho { width: min(720px, 94vw); }
 
 /* ---------- Estado de la sincronización (barra superior) ---------- */
 .estado-sync {
@@ -1183,10 +1196,10 @@ button.sup-chip:hover { border-color: var(--sage); }
   .tabla-venta { min-width: 560px; }
   .tabla th, .tabla td { padding: 10px 11px; }
 
-  .zona-venta { min-height: 0; gap: 12px; }
+  .zona-venta { height: auto; min-height: 0; gap: 12px; }
   .entrada-codigo { padding: 13px 14px; font-size: 16px; }
   .ayuda-teclas { gap: 6px 12px; font-size: 11px; }
-  .captura-venta .contenedor-tabla { min-height: 180px; max-height: 48vh; }
+  .captura-venta .contenedor-tabla { flex: 1 1 auto; min-height: 180px; max-height: 48vh; }
   .panel-total { padding: 15px; border-radius: 16px; }
   .total-grande { font-size: clamp(34px, 10vw, 46px); }
 

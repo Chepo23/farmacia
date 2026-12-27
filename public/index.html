@@ -5,7 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Farmacia POS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
+  <script>
+    // Las letras vienen de internet: se piden cuando la pantalla ya se ve. Con el módem prendido pero sin
+    // internet, esperarlas la dejaba en blanco.
+    addEventListener('load', () => {
+      const letras = document.createElement('link');
+      letras.rel = 'stylesheet';
+      letras.href = 'https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&family=Oswald:wght@500;600&display=swap';
+      document.head.append(letras);
+    });
+  </script>
   <link rel="icon" type="image/png" href="img/favicon-32.png">
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/impresion.css">
@@ -91,9 +100,13 @@
           <span><b>F4</b> Cancelar venta</span>
           <span><b>Ctrl+N</b> Nuevo ticket</span>
         </div>
+        <div id="franja-capturas" class="franja-aviso franja-caja" hidden>
+          <span id="texto-capturas"></span>
+          <button type="button" class="boton" id="boton-capturas-visto">Entendido</button>
+        </div>
         <div id="pestanas-venta" class="pestanas-venta" role="tablist" aria-label="Ventas abiertas"></div>
         <div id="franja-caja" class="franja-aviso franja-caja" hidden>
-          <span>La caja está cerrada (ya se hizo el corte). Puedes armar ventas y dejarlas en sus tickets; al cobrar se pide abrir la caja.</span>
+          <span id="texto-caja"></span>
           <button class="boton" id="boton-abrir-caja">Abrir caja</button>
         </div>
         <div id="franja-cotizacion" class="franja-aviso info franja-cotizacion" hidden></div>
@@ -182,14 +195,16 @@
           <tr><td>Ventas en dólares <small id="corte-usd"></small></td><td class="num" id="corte-dolares">$0.00</td></tr>
           <tr><td>Abonos de clientes</td><td class="num" id="corte-abonos">$0.00</td></tr>
           <tr><td>Ventas canceladas</td><td class="num" id="corte-canceladas">0</td></tr>
+          <tr><td>Devoluciones</td><td class="num" id="corte-devoluciones">0</td></tr>
         </table>
         <h4 class="subtitulo-corte">Efectivo que debe haber en la caja</h4>
         <table class="tabla-simple">
-          <tr><td>Fondo inicial</td><td class="num" id="corte-fondo">$0.00</td></tr>
+          <tr><td>Fondo inicial <button type="button" id="boton-corregir-apertura" class="boton chico" title="Corregir el fondo o el tipo de cambio con que se abrió la caja" hidden>Corregir</button></td><td class="num" id="corte-fondo">$0.00</td></tr>
           <tr><td>+ Ventas en efectivo</td><td class="num" id="corte-efectivo-caja">$0.00</td></tr>
           <tr><td>+ Abonos en efectivo</td><td class="num" id="corte-abonos-efectivo">$0.00</td></tr>
           <tr><td>+ Entradas de efectivo</td><td class="num" id="corte-entradas">$0.00</td></tr>
           <tr><td>− Salidas de efectivo</td><td class="num" id="corte-salidas">$0.00</td></tr>
+          <tr><td>− Devoluciones en efectivo</td><td class="num" id="corte-devoluciones-efectivo">$0.00</td></tr>
           <tr><td>− Cambio entregado en ventas con dólares</td><td class="num" id="corte-cambio-dolares">$0.00</td></tr>
           <tr class="fila-total"><td>Efectivo esperado</td><td class="num" id="corte-esperado">$0.00</td></tr>
         </table>
@@ -275,6 +290,7 @@
       <div class="tarjeta-dato"><small>Crédito</small><b id="rep-credito">$0.00</b></div>
       <div class="tarjeta-dato"><small>Abonos cobrados</small><b id="rep-abonos">$0.00</b></div>
       <div class="tarjeta-dato"><small>Canceladas</small><b id="rep-canceladas">0</b></div>
+      <div class="tarjeta-dato"><small>Devoluciones</small><b id="rep-devoluciones">0</b></div>
     </div>
     <div class="zona-reportes">
       <div class="tarjeta">

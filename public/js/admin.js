@@ -402,7 +402,7 @@ async function cargarSincronizacion() {
   try {
     const e = await api('/api/sync/estado');
     contenedor.innerHTML = `
-      <div class="dato-secundario"><span>Central</span><b class="${e.disponible ? 'texto-verde' : 'texto-rojo'}">${e.disponible ? 'En línea' : 'Sin conexión'}</b></div>
+      <div class="dato-secundario"><span>Central</span><b class="${e.falla ? 'texto-rojo' : 'texto-verde'}">${e.falla ? escaparHtml(e.falla.titulo) : 'En línea'}</b></div>
       <div class="dato-secundario"><span>Última vez</span><b>${e.ultima_sincronizacion ? escaparHtml(new Date(e.ultima_sincronizacion).toLocaleString('es-MX')) : '—'}</b></div>
       <div class="dato-secundario" title="Movimientos de inventario${e.ventas ? ', ventas, cortes y abonos' : ''} que faltan por subir"><span>Por subir</span><b>${Number(e.pendientes) + (e.ventas ? Object.values(e.ventas.pendientes).reduce((t, n) => t + n, 0) : 0)}</b></div>
       ${e.errores ? `<div class="dato-secundario"><span>Con error</span><b class="texto-rojo">${e.errores}</b></div>` : ''}

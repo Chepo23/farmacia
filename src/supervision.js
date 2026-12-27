@@ -17,7 +17,7 @@ const compartida = crearSupervision({
   consultar,
   ErrorApp,
   aplicarMovimientos: (movimientos, usuarioId) => inventario.aplicar(movimientos, { usuarioId }),
-  existenciaActual: async (productoId, sucursalId) => (await inventario.existenciaDe(productoId, sucursalId)).existencia,
+  existenciaActual: (productoId, sucursalId) => inventario.existenciaEnCentral(productoId, sucursalId),
   registrarCambio: (cambio) => bitacora.registrar(cambio),
   // El "día" es el de esta computadora (la misma hora con la que guarda sus ventas), salvo que se indique otro
   zona: process.env.FARMACIA_ZONA_HORARIA || Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,

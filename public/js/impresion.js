@@ -104,6 +104,9 @@ const Impresion = (() => {
       <div class="t-pie">Impreso el ${escaparHtml(fechaHora())}</div>`;
   }
 
+  // Lo que se vuelve a imprimir dice COPIA, para que no pase por otro ticket
+  const tituloTicket = (texto, copia) => `<div class="t-titulo">${texto}</div>${copia ? '<div class="t-copia">COPIA</div>' : ''}`;
+
   const fila = (etiqueta, valor, clase = '') => `<div class="t-fila ${clase}"><span>${etiqueta}</span><span>${valor}</span></div>`;
 
   function cabeceraDocumento(titulo, subtitulo, datos = {}) {
@@ -164,17 +167,21 @@ const Impresion = (() => {
     document.body.classList.remove('imprimir-ticket', 'imprimir-documento');
   }
 
+  // Regresa false si se sabe que no salió (la impresora falló o se canceló)
   async function mandar(tipo, contenedor, anchoMm) {
     const programa = escritorio();
     if (!programa || !programa.imprimir) {
       window.print();
-      return;
+      return true;
     }
     try {
       const r = await programa.imprimir({ tipo, anchoMm, altoMm: tipo === 'ticket' ? altoEnMm(contenedor) : null });
-      if (r && r.ok === false && r.motivo !== 'cancelado') aviso(`No se pudo imprimir: ${r.motivo || 'revisa que la impresora esté encendida'}`, 'error');
+      const salio = !(r && r.ok === false);
+      if (!salio && r.motivo !== 'cancelado') aviso(`No se pudo imprimir: ${r.motivo || 'revisa que la impresora esté encendida'}`, 'error');
+      return salio;
     } catch (error) {
       aviso(`No se pudo imprimir: ${error.message}`, 'error');
+      return false;
     } finally {
       terminarImpresion();
     }
@@ -191,7 +198,7 @@ const Impresion = (() => {
     document.body.classList.remove('imprimir-documento');
     document.body.classList.add('imprimir-ticket');
     await esperarImagenes(contenedor);
-    await mandar('ticket', contenedor, ancho);
+    return mandar('ticket', contenedor, ancho);
   }
 
   async function documento(html) {
@@ -264,7 +271,7 @@ const Impresion = (() => {
   function ticketVenta(v) {
     const partidas = partidasTicket(v.partidas || []);
     return `${encabezadoTicket(v)}
-      <div class="t-titulo">TICKET DE VENTA</div>
+      ${tituloTicket('TICKET DE VENTA', v.copia)}
       ${v.cancelada ? `<div class="t-cancelada">VENTA CANCELADA</div>` : ''}
       ${fila('Folio', `<b>${Number(App.config?.caja_numero) > 1 ? `Caja ${App.config.caja_numero} · ` : ''}${folio(v.folio)}</b>`)}
       ${fila('Fecha', escaparHtml(fechaHora(v.fecha)))}
@@ -289,10 +296,39 @@ const Impresion = (() => {
       ${pieTicket({ conMensaje: !v.cancelada })}`;
   }
 
+  // Comprobante de lo que devolvió un cliente (se guarda como una venta en negativo)
+  function ticketDevolucion(v) {
+    const total = -Number(v.total);
+    const partidas = (v.partidas || []).map((p) => `<tr><td class="t-cant">${cantidad(-(p.cajas || p.cantidad))}</td><td>${escaparHtml(p.descripcion)}</td><td class="num">${dinero(-p.importe)}</td></tr>`).join('');
+    return `${encabezadoTicket(v)}
+      ${tituloTicket('DEVOLUCIÓN', v.copia)}
+      ${fila('Folio', `<b>${Number(App.config?.caja_numero) > 1 ? `Caja ${App.config.caja_numero} · ` : ''}${folio(v.folio)}</b>`)}
+      ${fila('De la venta folio', folio(v.devolucion_de_folio))}
+      ${fila('Fecha', escaparHtml(fechaHora(v.fecha)))}
+      ${fila('Atendió', escaparHtml(v.cajero || ''))}
+      ${v.cliente ? fila('Cliente', escaparHtml(v.cliente)) : ''}
+      <hr class="t-sep">
+      <table class="t-partidas">
+        <thead><tr><th>Cant</th><th>Descripción</th><th class="num">Importe</th></tr></thead>
+        <tbody>${partidas}</tbody>
+      </table>
+      <hr class="t-sep">
+      <div class="t-total"><span>DEVUELTO</span><span>${dinero(total)}</span></div>
+      <div class="t-letra">${numeroALetras(total)}</div>
+      ${v.forma_pago === 'credito'
+        ? fila('Se descontó de su cuenta', dinero(total)) + (v.saldo_cliente != null ? fila(v.saldo_cliente < 0 ? 'Saldo a favor' : 'Saldo del cliente', dinero(Math.abs(v.saldo_cliente)), 't-destacado') : '')
+        : fila('Se entregó en efectivo', dinero(total))}
+      ${v.nota ? `<div class="t-nota">${escaparHtml(v.nota)}</div>` : ''}
+      <div class="t-firma">Firma del cliente</div>
+      <hr class="t-sep">
+      ${pieTicket({ conMensaje: false })}`;
+  }
+
   // ---------- Comprobante de abono ----------
-  function comprobanteAbono(a) {
+  function comprobanteAbono(a, copia) {
     return `${encabezadoTicket(a)}
-      <div class="t-titulo">COMPROBANTE DE ABONO</div>
+      ${tituloTicket('COMPROBANTE DE ABONO', copia)}
+      ${a.cancelado ? '<div class="t-cancelada">ABONO CANCELADO</div>' : ''}
       ${fila('Folio del abono', `<b>${folio(a.id)}</b>`)}
       ${fila('Fecha', escaparHtml(fechaHora(a.fecha)))}
       ${fila('Cliente', escaparHtml(a.cliente))}
@@ -304,6 +340,7 @@ const Impresion = (() => {
       ${fila('Forma de pago', a.forma_pago === 'tarjeta' ? 'Tarjeta' : 'Efectivo')}
       ${a.saldo_nuevo != null ? `<div class="t-caja">${fila('<b>SALDO PENDIENTE</b>', `<b>${dinero(a.saldo_nuevo)}</b>`)}</div>` : ''}
       ${a.nota ? `<div class="t-nota">${escaparHtml(a.nota)}</div>` : ''}
+      ${a.cancelado ? `<div class="t-nota">Cancelado el ${escaparHtml(fechaHora(a.cancelado_fecha))} por ${escaparHtml(a.cancelado_por_nombre || '')}: ${escaparHtml(a.motivo_cancelacion || '')}</div>` : ''}
       <div class="t-firma">Recibí — ${escaparHtml(a.cajero || '')}</div>
       <hr class="t-sep">
       ${pieTicket({ conMensaje: false })}`;
@@ -364,8 +401,8 @@ const Impresion = (() => {
     const omitidos = (c.movimientos || []).length - ultimos.length;
     const filas = ultimos.map((m) => `<tr>
         <td>${escaparHtml(partesFecha(m.fecha).fecha.slice(0, 5))}</td>
-        <td>${escaparHtml(m.tipo === 'cargo' ? `Compra ${folio(m.folio)}` : 'Abono')}</td>
-        <td class="num">${m.tipo === 'cargo' ? dinero(m.cargo) : `-${dinero(m.abono)}`}</td>
+        <td>${escaparHtml(m.tipo === 'cargo' ? `${m.devolucion ? 'Devolución' : 'Compra'} ${folio(m.folio)}` : m.cancelado ? 'Abono cancelado' : 'Abono')}</td>
+        <td class="num">${m.tipo === 'cargo' ? dinero(m.cargo) : dinero(-m.abono)}</td>
         <td class="num">${dinero(m.saldo)}</td>
       </tr>`).join('');
     return `${encabezadoTicket()}
@@ -390,9 +427,12 @@ const Impresion = (() => {
   }
 
   // ---------- Corte de caja ----------
-  function ticketCorte(co) {
+  function ticketCorte(co, copia) {
     const diferencia = Number(co.diferencia) || 0;
-    const textoDiferencia = Math.abs(diferencia) < 0.005 ? 'Cuadra' : diferencia > 0 ? 'Sobrante' : 'Faltante';
+    const diferenciaUsd = (Number(co.usd_contado) || 0) - (Number(co.total_usd) || 0);
+    const textoDe = (n) => (Math.abs(n) < 0.005 ? 'Cuadra' : n > 0 ? 'Sobrante' : 'Faltante');
+    const textoDiferencia = textoDe(diferencia);
+    const devoluciones = Number(co.devoluciones_efectivo) || 0;
     const movimientos = (co.movimientos_caja || []).map((m) => fila(
       `${m.tipo === 'entrada' ? '+' : '−'} ${escaparHtml(m.concepto)}`, dinero(m.monto)
     )).join('');
@@ -406,7 +446,7 @@ const Impresion = (() => {
     const e = co.estadisticas;
     const masVendidos = e ? (e.mas_vendidos || []).map((m, i) => fila(`${i + 1}. ${escaparHtml(m.descripcion)}`, piezas(m.piezas))).join('') : '';
     return `${encabezadoTicket(co)}
-      <div class="t-titulo">CORTE DE CAJA</div>
+      ${tituloTicket('CORTE DE CAJA', copia)}
       ${fila('Corte núm.', `<b>${folio(co.id)}</b>`)}
       ${co.apertura ? fila('Apertura', escaparHtml(fechaHora(co.apertura.fecha))) : ''}
       ${fila('Corte', escaparHtml(fechaHora(co.fecha)))}
@@ -421,11 +461,13 @@ const Impresion = (() => {
       ${fila('Abonos de clientes', dinero(co.total_abonos))}
       ${co.abonos_tarjeta ? fila('&nbsp;&nbsp;de ellos con tarjeta', dinero(co.abonos_tarjeta)) : ''}
       ${co.num_canceladas ? fila(`Canceladas (${co.num_canceladas})`, dinero(co.total_canceladas)) : ''}
+      ${co.num_devoluciones ? fila(`Devoluciones (${co.num_devoluciones})`, dinero(co.total_devoluciones)) : ''}
       <hr class="t-sep">
       <div class="t-seccion">VENTAS TOTALES</div>
       ${fila('Ventas de contado', dinero(deContado))}
       ${fila('Pagos de clientes', dinero(abonos))}
-      ${fila('<b>Total</b>', `<b>${dinero(deContado + abonos)}</b>`)}
+      ${devoluciones ? fila('− Devoluciones en efectivo', dinero(devoluciones)) : ''}
+      ${fila('<b>Total</b>', `<b>${dinero(deContado + abonos - devoluciones)}</b>`)}
       ${co.total_credito ? fila('Vendido a crédito (por cobrar)', dinero(co.total_credito)) : ''}
       ${cajeros ? `<hr class="t-sep"><div class="t-seccion">VENTAS POR CAJERO</div>${cajeros}` : ''}
       <hr class="t-sep">
@@ -435,6 +477,7 @@ const Impresion = (() => {
       ${fila('+ Abonos en efectivo', dinero((co.total_abonos || 0) - (co.abonos_tarjeta || 0)))}
       ${co.entradas_efectivo ? fila('+ Entradas', dinero(co.entradas_efectivo)) : ''}
       ${co.salidas_efectivo ? fila('− Salidas', dinero(co.salidas_efectivo)) : ''}
+      ${devoluciones ? fila('− Devoluciones en efectivo', dinero(devoluciones)) : ''}
       ${co.cambio_dolares ? fila('− Cambio de ventas en dólares', dinero(co.cambio_dolares)) : ''}
       ${movimientos ? `<div class="t-pie" style="text-align:left">${movimientos}</div>` : ''}
       <div class="t-caja">
@@ -442,7 +485,8 @@ const Impresion = (() => {
         ${fila('<b>Contado</b>', `<b>${dinero(co.efectivo_contado)}</b>`)}
         ${fila(`<b>${textoDiferencia}</b>`, `<b>${dinero(Math.abs(diferencia))}</b>`)}
       </div>
-      ${co.total_usd ? `<div class="t-caja">${fila('Dólares esperados', `${Number(co.total_usd).toFixed(2)} USD`)}${fila('Dólares contados', `${Number(co.usd_contado).toFixed(2)} USD`)}</div>` : ''}
+      ${co.total_usd || co.usd_contado ? `<div class="t-caja">${fila('Dólares esperados', `${(Number(co.total_usd) || 0).toFixed(2)} USD`)}${fila('Dólares contados', `${(Number(co.usd_contado) || 0).toFixed(2)} USD`)}
+        ${fila(`<b>${textoDe(diferenciaUsd)}</b>`, `<b>${Math.abs(diferenciaUsd).toFixed(2)} USD</b>`)}</div>` : ''}
       <div class="t-seccion">DINERO EN BANCOS</div>
       ${fila('Pagos con tarjeta', dinero(co.total_tarjeta))}
       ${co.abonos_tarjeta ? fila('Abonos con tarjeta', dinero(co.abonos_tarjeta)) : ''}
@@ -470,11 +514,11 @@ const Impresion = (() => {
     numeroALetras,
     partesFecha,
     fechaHora,
-    imprimirVenta: (venta) => ticket(ticketVenta(venta)),
-    imprimirAbono: (abono) => ticket(comprobanteAbono(abono)),
+    imprimirVenta: (venta) => ticket(venta.devolucion_de ? ticketDevolucion(venta) : ticketVenta(venta)),
+    imprimirAbono: (abono, { copia = false } = {}) => ticket(comprobanteAbono(abono, copia)),
     imprimirEstadoCuenta: (cliente, formato = 'carta') => (formato === 'ticket'
       ? ticket(estadoCuentaTicket(cliente))
       : documento(estadoCuentaCarta(cliente))),
-    imprimirCorte: (corte) => ticket(ticketCorte(corte)),
+    imprimirCorte: (corte, { copia = false } = {}) => ticket(ticketCorte(corte, copia)),
   };
 })();

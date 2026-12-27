@@ -6,6 +6,12 @@
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const r3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const DIA_MS = 86400000;
+// Una devolución llega como una venta en negativo: resta lo vendido, pero no cuenta como otra venta
+const esDevolucion = (v) => Number(v.total) < 0;
+
+// Los dólares del corte van dentro de su detalle: lo recibido en ventas y lo que se contó
+const USD_DEL_CORTE = 'total_usd:detalle->total_usd,usd_contado:detalle->usd_contado';
+const diferenciaUsd = (c) => r2((Number(c.usd_contado) || 0) - (Number(c.total_usd) || 0));
 
 function idsValidos(ids) {
   return [...new Set((ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0))];
@@ -95,13 +101,15 @@ export function crearVentasCentral({ sb, consultar, ErrorApp, fechas }) {
       for (const v of lista) {
         const k = clave(v);
         const g = grupos.get(k) || { [nombre]: k, num_ventas: 0, total: 0 };
-        g.num_ventas += 1;
+        if (!esDevolucion(v)) g.num_ventas += 1;
         g.total = r2(g.total + Number(v.total));
         grupos.set(k, g);
       }
       return [...grupos.values()];
     };
     const totalVendido = suma(activas, 'total');
+    const devoluciones = activas.filter(esDevolucion);
+    const numVentas = activas.length - devoluciones.length;
     const costo = r2(lineas.reduce((t, d) => t + Number(d.costo_unitario) * Number(d.cantidad), 0));
     const porDepartamento = new Map();
     const porProducto = new Map();
@@ -137,7 +145,7 @@ export function crearVentasCentral({ sb, consultar, ErrorApp, fechas }) {
       fuente: 'central',
       desde,
       hasta,
-      num_ventas: activas.length,
+      num_ventas: numVentas,
       total_vendido: totalVendido,
       efectivo: r2(activas.reduce((t, v) => t + (v.forma_pago === 'efectivo' ? Number(v.total) : v.forma_pago === 'mixto' ? Number(v.pago_efectivo) || 0 : 0), 0)),
       dolares: suma(activas.filter((v) => v.forma_pago === 'dolar'), 'total'),
@@ -147,15 +155,16 @@ export function crearVentasCentral({ sb, consultar, ErrorApp, fechas }) {
       ganancia: r2(totalVendido - costo),
       costo,
       piezas: r3(lineas.reduce((t, d) => t + Number(d.cantidad), 0)),
-      ticket_promedio: activas.length ? r2(totalVendido / activas.length) : 0,
+      ticket_promedio: numVentas ? r2(totalVendido / numVentas) : 0,
       abonos: { num: abonos.length, total: suma(abonos, 'monto') },
       canceladas: { num: canceladas.length, total: suma(canceladas, 'total') },
+      devoluciones: { num: devoluciones.length, total: r2(-suma(devoluciones, 'total')) },
       por_dia: agrupar(activas, (v) => fechas.diaDe(new Date(v.fecha)), 'dia').sort((a, b) => a.dia.localeCompare(b.dia)),
       por_sucursal: agrupar(activas, (v) => n.sucursal(v.sucursal_id), 'sucursal').sort((a, b) => b.total - a.total),
       por_cajero: agrupar(activas, (v) => n.usuario(v.usuario_id), 'cajero').sort((a, b) => b.total - a.total),
       por_forma_pago: agrupar(activas, (v) => v.forma_pago, 'forma_pago').sort((a, b) => b.total - a.total),
       por_departamento: [...porDepartamento.values()].sort((a, b) => b.importe - a.importe),
-      mas_vendidos: [...porProducto.values()].sort((a, b) => b.cantidad - a.cantidad).slice(0, 20),
+      mas_vendidos: [...porProducto.values()].filter((p) => p.cantidad > 0).sort((a, b) => b.cantidad - a.cantidad).slice(0, 20),
       canceladas_detalle: canceladas.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).slice(0, 200).map((v) => ({
         folio: Number(v.folio), caja: caja(v), sucursal: n.sucursal(v.sucursal_id), total: r2(v.total), fecha: v.fecha,
         vendio: n.usuario(v.usuario_id), cancelo: n.usuario(v.cancelada_por), cancelada_fecha: v.cancelada_fecha,
@@ -176,7 +185,7 @@ export function crearVentasCentral({ sb, consultar, ErrorApp, fechas }) {
     const [deHoy, semanaPasada, cortes, clientes] = await Promise.all([
       todas(() => sb().from('ventas').select('sucursal_id,total,costo,cancelada').gte('fecha', inicioHoy).order('id')),
       todas(() => sb().from('ventas').select('sucursal_id,total,cancelada').gte('fecha', hace7).lt('fecha', hastaHace7).order('id')),
-      consultar(sb().from('cortes').select('id,sucursal_id,fecha,usuario_id,diferencia,total_vendido').gte('fecha', new Date(ahora - 7 * DIA_MS).toISOString()).order('fecha', { ascending: false }).limit(200)),
+      consultar(sb().from('cortes').select(`id,sucursal_id,fecha,usuario_id,diferencia,total_vendido,${USD_DEL_CORTE}`).gte('fecha', new Date(ahora - 7 * DIA_MS).toISOString()).order('fecha', { ascending: false }).limit(200)),
       todas(() => sb().from('clientes').select('sucursal_id,saldo').eq('activo', true).gt('saldo', 0).order('id')),
     ]);
     const n = await nombres({ usuarios: (cortes.data || []).map((c) => c.usuario_id) });
@@ -189,14 +198,14 @@ export function crearVentasCentral({ sb, consultar, ErrorApp, fechas }) {
     for (const v of deHoy) {
       const r = de(v.sucursal_id);
       if (v.cancelada) { r.canceladas += 1; continue; }
-      r.num_ventas += 1;
+      if (!esDevolucion(v)) r.num_ventas += 1;
       r.total = r2(r.total + Number(v.total));
       r.ganancia = r2(r.ganancia + Number(v.total) - Number(v.costo));
     }
     for (const v of semanaPasada) if (!v.cancelada) de(v.sucursal_id).semana_pasada = r2(de(v.sucursal_id).semana_pasada + Number(v.total));
     for (const c of cortes.data || []) {
       const r = de(c.sucursal_id);
-      if (!r.ultimo_corte) r.ultimo_corte = { id: Number(c.id), fecha: c.fecha, diferencia: r2(c.diferencia), total_vendido: r2(c.total_vendido), usuario: n.usuario(c.usuario_id) };
+      if (!r.ultimo_corte) r.ultimo_corte = { id: Number(c.id), fecha: c.fecha, diferencia: r2(c.diferencia), diferencia_usd: diferenciaUsd(c), total_vendido: r2(c.total_vendido), usuario: n.usuario(c.usuario_id) };
     }
     for (const c of clientes) {
       const r = de(c.sucursal_id);
@@ -214,7 +223,7 @@ export function crearVentasCentral({ sb, consultar, ErrorApp, fechas }) {
   async function listarCortes(usuario, filtros = {}) {
     soloJefe(usuario);
     const { desde, hasta, inicio, fin } = fechas.rangoDias(filtros.desde, filtros.hasta, { dias: 7 });
-    let consulta = sb().from('cortes').select('id,sucursal_id,caja_id,usuario_id,fecha,num_ventas,total_vendido,efectivo_esperado,efectivo_contado,diferencia,num_canceladas,total_canceladas,salidas_efectivo')
+    let consulta = sb().from('cortes').select(`id,sucursal_id,caja_id,usuario_id,fecha,num_ventas,total_vendido,efectivo_esperado,efectivo_contado,diferencia,num_canceladas,total_canceladas,salidas_efectivo,${USD_DEL_CORTE}`)
       .gte('fecha', inicio).lt('fecha', fin);
     const sucursal = sucursalPedida(filtros);
     if (sucursal) consulta = consulta.eq('sucursal_id', sucursal);
@@ -227,7 +236,7 @@ export function crearVentasCentral({ sb, consultar, ErrorApp, fechas }) {
         id: Number(c.id), fecha: c.fecha, sucursal_id: Number(c.sucursal_id), sucursal: n.sucursal(c.sucursal_id),
         caja: n.caja(c.caja_id) && n.caja(c.caja_id).numero > 1 ? `Caja ${n.caja(c.caja_id).numero}` : '',
         usuario: n.usuario(c.usuario_id), num_ventas: Number(c.num_ventas), total_vendido: r2(c.total_vendido),
-        efectivo_esperado: r2(c.efectivo_esperado), efectivo_contado: r2(c.efectivo_contado), diferencia: r2(c.diferencia),
+        efectivo_esperado: r2(c.efectivo_esperado), efectivo_contado: r2(c.efectivo_contado), diferencia: r2(c.diferencia), diferencia_usd: diferenciaUsd(c),
         num_canceladas: Number(c.num_canceladas), total_canceladas: r2(c.total_canceladas), salidas_efectivo: r2(c.salidas_efectivo),
       })),
     };

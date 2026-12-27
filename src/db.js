@@ -292,6 +292,14 @@ CREATE TABLE IF NOT EXISTS cotizacion_detalle (
 );
 CREATE INDEX IF NOT EXISTS idx_cotizacion_detalle ON cotizacion_detalle(cotizacion_id);
 
+-- Cotizaciones que se apartaron para una venta que no se hizo o que se canceló, mientras se dejan otra vez
+-- por cobrar (sin internet se hace en cuanto vuelve; ver src/cotizaciones.js)
+CREATE TABLE IF NOT EXISTS cotizaciones_por_soltar (
+  cotizacion_id INTEGER NOT NULL,
+  marca TEXT NOT NULL,
+  PRIMARY KEY (cotizacion_id, marca)
+);
+
 -- Registro de cambios (precios, altas, usuarios, cancelaciones, cortes, salidas de efectivo...).
 -- Con Supabase se sube a la central para que lo vea el jefe; "subido" marca lo que ya llegó.
 CREATE TABLE IF NOT EXISTS bitacora (
@@ -363,6 +371,8 @@ function agregarColumna(tabla, columna, definicion) {
 agregarColumna('clientes', 'notas', "TEXT DEFAULT ''");
 agregarColumna('clientes', 'credito_autorizado', 'INTEGER NOT NULL DEFAULT 0');
 agregarColumna('sesiones', 'apertura_id', 'INTEGER REFERENCES aperturas_caja(id)');
+// Cuándo se decidió seguir con un turno de otro día al que no se le hizo su corte
+agregarColumna('aperturas_caja', 'continuado', 'TEXT');
 agregarColumna('productos', 'es_comun', 'INTEGER NOT NULL DEFAULT 0');
 // Venta suelta y por caja (el inventario va en piezas) y cócteles de inyecciones
 agregarColumna('productos', 'piezas_caja', 'REAL');
@@ -388,6 +398,11 @@ agregarColumna('usuarios', 'jefe', 'INTEGER NOT NULL DEFAULT 0');
 // Kardex: existencia que quedó después de cada movimiento
 agregarColumna('movimientos_inventario', 'existencia_resultante', 'REAL');
 
+// Inventario por subir a la central: a qué hora pasó (con la hora de la central) y, si el cambio se mandó y no
+// se supo si entró, lo que hay que buscar allá antes de repetirlo (ver src/inventario.js)
+agregarColumna('inventario_pendiente', 'momento', 'TEXT');
+agregarColumna('inventario_pendiente', 'intento', 'TEXT');
+
 // Si el renglón descontó inventario al venderse (para regresarlo igual al cancelar)
 agregarColumna('venta_detalle', 'descuenta_inventario', 'INTEGER');
 // Precio normal del producto al momento de la venta (para mostrar el ahorro por mayoreo)
@@ -398,6 +413,16 @@ agregarColumna('ventas', 'cancelada', 'INTEGER NOT NULL DEFAULT 0');
 agregarColumna('ventas', 'cancelada_por', 'INTEGER REFERENCES usuarios(id)');
 agregarColumna('ventas', 'cancelada_fecha', 'TEXT');
 agregarColumna('ventas', 'motivo_cancelacion', "TEXT DEFAULT ''");
+// La cotización con la que se cobró ({ id, folio, marca }), para dejarla otra vez por cobrar si se cancela la venta
+agregarColumna('ventas', 'cotizacion', 'TEXT');
+// Cuántas veces se imprimió su ticket: el primero es el original y los demás dicen COPIA (vacío: es de antes de
+// que se contara, y ya se le dio su ticket)
+agregarColumna('ventas', 'impresiones', 'INTEGER');
+
+// Devoluciones: se guardan como una venta en negativo del día en que se devolvió (devolucion_de = la venta), así
+// el corte, los reportes y la cuenta del cliente la restan solos. Cada renglón dice de cuál renglón es.
+agregarColumna('ventas', 'devolucion_de', 'INTEGER REFERENCES ventas(id)');
+agregarColumna('venta_detalle', 'devuelve_detalle_id', 'INTEGER');
 
 // Abonos: forma de pago, saldo antes/después (para el comprobante) y corte al que pertenecen
 agregarColumna('abonos', 'forma_pago', "TEXT NOT NULL DEFAULT 'efectivo'");
@@ -412,6 +437,12 @@ if (agregarColumna('abonos', 'corte_id', 'INTEGER REFERENCES cortes(id)')) {
            WHERE corte_id IS NULL`);
 }
 
+// Un abono equivocado lo cancela un administrador: ya no cuenta, pero se ve en la cuenta del cliente
+agregarColumna('abonos', 'cancelado', 'INTEGER NOT NULL DEFAULT 0');
+agregarColumna('abonos', 'cancelado_por', 'INTEGER REFERENCES usuarios(id)');
+agregarColumna('abonos', 'cancelado_fecha', 'TEXT');
+agregarColumna('abonos', 'motivo_cancelacion', "TEXT DEFAULT ''");
+
 // Corte de caja completo: efectivo contado contra esperado, dólares, entradas/salidas y cancelaciones
 agregarColumna('cortes', 'total_abonos', 'REAL NOT NULL DEFAULT 0');
 agregarColumna('cortes', 'abonos_tarjeta', 'REAL NOT NULL DEFAULT 0');
@@ -425,6 +456,9 @@ agregarColumna('cortes', 'num_canceladas', 'INTEGER NOT NULL DEFAULT 0');
 agregarColumna('cortes', 'total_canceladas', 'REAL NOT NULL DEFAULT 0');
 agregarColumna('cortes', 'tipo_cambio', 'REAL NOT NULL DEFAULT 0');
 agregarColumna('cortes', 'nota', "TEXT DEFAULT ''");
+agregarColumna('cortes', 'num_devoluciones', 'INTEGER NOT NULL DEFAULT 0');
+agregarColumna('cortes', 'total_devoluciones', 'REAL NOT NULL DEFAULT 0');
+agregarColumna('cortes', 'devoluciones_efectivo', 'REAL NOT NULL DEFAULT 0');
 
 // Ventas en la central: "subir" = 1 cuando falta subirlo (o volver a subirlo porque cambió), 2 mientras
 // se sube. Lo que ya existía antes de esta versión no se sube (eran ventas de prueba).
@@ -444,6 +478,9 @@ CREATE TRIGGER IF NOT EXISTS subir_cliente_por_abono AFTER INSERT ON abonos
 BEGIN UPDATE clientes SET subir = 1 WHERE id = NEW.cliente_id; END;
 CREATE TRIGGER IF NOT EXISTS subir_abono_cambio AFTER UPDATE OF corte_id ON abonos
 BEGIN UPDATE abonos SET subir = 1 WHERE id = NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS subir_abono_cancelado AFTER UPDATE OF cancelado ON abonos
+BEGIN UPDATE abonos SET subir = 1 WHERE id = NEW.id; UPDATE clientes SET subir = 1 WHERE id = NEW.cliente_id; END;
+CREATE INDEX IF NOT EXISTS idx_ventas_devolucion ON ventas(devolucion_de) WHERE devolucion_de IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS subir_cliente_cambio AFTER UPDATE OF nombre, telefono, limite_credito, credito_autorizado, notas, activo ON clientes
 BEGIN UPDATE clientes SET subir = 1 WHERE id = NEW.id; END;
 `);

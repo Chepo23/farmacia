@@ -56,10 +56,21 @@ test('flujo completo en una sola computadora sin Supabase', async (t) => {
     }
   });
 
+  await t.test('el código de un producto escaneado en el campo del pago no cierra la venta', async () => {
+    const hay = async () => existencia((await cajero.get(`/api/productos/codigo/${CODIGO}`)).body, 2);
+    for (const pago of [{ forma_pago: 'efectivo', pago: Number(CODIGO) }, { forma_pago: 'efectivo', pago: 75012345 }, { forma_pago: 'dolar', pago_usd: Number(CODIGO) }]) {
+      const r = await cajero.post('/api/ventas', { partidas: [{ producto_id: productoId, cantidad: 1 }], ...pago });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.codigo, 'PAGO_EXCESIVO');
+      assert.match(r.body.error, /para una venta de \$45\.00 \(¿se escaneó un producto en ese campo\?\)/);
+    }
+    assert.equal(await hay(), 8, 'no se vendió nada');
+  });
+
   let clienteId;
   let ventaCancelada;
   await t.test('ventas con todas las formas de pago y una cancelada', async () => {
-    const cliente = await cajero.post('/api/clientes', { nombre: 'Juan Pérez', telefono: '6531112233', limite_credito: 100, credito_autorizado: true });
+    const cliente = await admin.post('/api/clientes', { nombre: 'Juan Pérez', telefono: '6531112233', limite_credito: 100, credito_autorizado: true });
     clienteId = cliente.body.id;
     const venta = (forma, extra = {}) => cajero.post('/api/ventas', { partidas: [{ producto_id: productoId, cantidad: 1 }], forma_pago: forma, ...extra });
     const efectivo = await venta('efectivo', { pago: 100 });

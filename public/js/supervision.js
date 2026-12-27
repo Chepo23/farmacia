@@ -13,7 +13,7 @@ const Sup = {
 
 const SUP_CLASES = {
   venta: 'Venta', entrada: 'Entrada', salida: 'Salida', ajuste: 'Ajuste', apoyo: 'Apoyo', conteo: 'Conteo',
-  cancelacion: 'Venta cancelada', recepcion: 'Recepción', alta: 'Alta de producto', prestamo: 'Préstamo',
+  cancelacion: 'Venta cancelada', devolucion: 'Devolución', recepcion: 'Recepción', alta: 'Alta de producto', prestamo: 'Préstamo',
 };
 const SUP_LISTAS = {
   bajo_minimo: 'Bajo mínimo', agotados: 'Agotados', negativos: 'Existencia negativa', sin_movimiento: 'Sin movimiento (60 días)', valor: 'De más valor',
@@ -103,8 +103,7 @@ function supInventarioHoy(s) {
 function supVentasHoy(v) {
   if (!v) return '<div class="texto-suave">Todavía sin ventas hoy.</div>';
   const corte = v.ultimo_corte;
-  const diferencia = corte ? (Math.abs(corte.diferencia) < 0.005 ? 'cuadró'
-    : `<b class="${corte.diferencia < 0 ? 'texto-peligro' : ''}">${corte.diferencia < 0 ? 'faltaron' : 'sobraron'} ${dinero(Math.abs(corte.diferencia))}</b>`) : '';
+  const diferencia = corte ? supTextoDiferencia(corte.diferencia, corte.diferencia_usd).replace(/Cuadró|Faltaron|Sobraron/g, (x) => x.toLowerCase()) : '';
   return `<div class="sup-datos">
       <span><small>Ventas hoy</small><b>${v.num_ventas}</b></span>
       <span><small>Utilidad hoy</small><b>${dinero(v.ganancia)}</b></span>
@@ -723,9 +722,10 @@ async function cargarCambiosSup({ mas = false } = {}) {
 }
 
 // ---------- Cortes de todas las farmacias ----------
-function supTextoDiferencia(d) {
-  if (Math.abs(d) < 0.005) return 'Cuadró';
-  return d < 0 ? `<b class="texto-peligro">Faltaron ${dinero(-d)}</b>` : `Sobraron ${dinero(d)}`;
+function supTextoDiferencia(pesos, usd = 0) {
+  const de = (n, escribir) => (Math.abs(n) < 0.005 ? ''
+    : n < 0 ? `<b class="texto-peligro">Faltaron ${escribir(-n)}</b>` : `Sobraron ${escribir(n)}`);
+  return [de(Number(pesos) || 0, dinero), de(Number(usd) || 0, enDolares)].filter(Boolean).join(' · ') || 'Cuadró';
 }
 
 async function cargarCortesSup() {
@@ -739,7 +739,7 @@ async function cargarCortesSup() {
     cuerpo.innerHTML = r.cortes.map((c) => `<tr>
       <td style="white-space:nowrap">${escaparHtml(supFecha(c.fecha))}</td><td>${escaparHtml(c.sucursal)}${c.caja ? ` <small class="texto-suave">${escaparHtml(c.caja)}</small>` : ''}</td>
       <td>${escaparHtml(c.usuario)}</td><td class="num">${c.num_ventas}</td><td class="num">${dinero(c.total_vendido)}</td>
-      <td class="num">${dinero(c.efectivo_esperado)}</td><td class="num">${dinero(c.efectivo_contado)}</td><td class="num">${supTextoDiferencia(c.diferencia)}</td>
+      <td class="num">${dinero(c.efectivo_esperado)}</td><td class="num">${dinero(c.efectivo_contado)}</td><td class="num">${supTextoDiferencia(c.diferencia, c.diferencia_usd)}</td>
       <td style="white-space:nowrap"><button class="boton chico" type="button" data-ver-corte="${c.id}">Ver</button>
         <button class="boton chico" type="button" data-imprimir-corte="${c.id}"><svg class="icono"><use href="#i-imprimir"/></svg>Reimprimir</button></td></tr>`).join('')
       || '<tr><td colspan="9">No hay cortes en estas fechas.</td></tr>';
@@ -757,10 +757,11 @@ async function verCorteSup(id, { imprimir = false } = {}) {
     return;
   }
   if (imprimir) {
-    await Impresion.imprimirCorte(c);
+    await Impresion.imprimirCorte(c, { copia: true });
     return;
   }
   const e = c.estadisticas || {};
+  const usd = (Number(c.usd_contado) || 0) - (Number(c.total_usd) || 0);
   const fila = (texto, valor) => `<tr><td>${texto}</td><td class="num">${valor}</td></tr>`;
   const modal = abrirModal(`
     <h3>Corte de caja · ${escaparHtml(c.sucursal)}</h3>
@@ -769,13 +770,16 @@ async function verCorteSup(id, { imprimir = false } = {}) {
       <div class="tarjeta"><h3>Caja</h3><table class="tabla-simple">
         ${fila('Fondo de caja', dinero(c.fondo_caja))}${fila('Ventas en efectivo', dinero(c.total_efectivo))}
         ${fila('Abonos en efectivo', dinero((c.total_abonos || 0) - (c.abonos_tarjeta || 0)))}${fila('Entradas de efectivo', dinero(c.entradas_efectivo))}
-        ${fila('Salidas de efectivo', dinero(c.salidas_efectivo))}${fila('<b>Efectivo esperado</b>', `<b>${dinero(c.efectivo_esperado)}</b>`)}
-        ${fila('Efectivo contado', dinero(c.efectivo_contado))}${fila('<b>Diferencia</b>', supTextoDiferencia(Number(c.diferencia) || 0))}
+        ${fila('Salidas de efectivo', dinero(c.salidas_efectivo))}${c.devoluciones_efectivo ? fila('Devoluciones en efectivo', dinero(c.devoluciones_efectivo)) : ''}${fila('<b>Efectivo esperado</b>', `<b>${dinero(c.efectivo_esperado)}</b>`)}
+        ${fila('Efectivo contado', dinero(c.efectivo_contado))}${fila('<b>Diferencia</b>', supTextoDiferencia(c.diferencia))}
+        ${c.total_usd || c.usd_contado ? `${fila('Dólares esperados', enDolares(c.total_usd))}${fila('Dólares contados', enDolares(c.usd_contado))}
+        ${fila('<b>Diferencia en dólares</b>', supTextoDiferencia(0, usd))}` : ''}
       </table></div>
       <div class="tarjeta"><h3>Ventas</h3><table class="tabla-simple">
         ${fila('Vendido', dinero(e.vendido))}${fila('Utilidad bruta', dinero(e.utilidad_bruta))}${fila('Ventas', c.num_ventas)}
         ${fila('Tarjeta', dinero(c.total_tarjeta))}${fila('Crédito', dinero(c.total_credito))}${fila('Dólares', dinero(c.total_dolares))}
         ${fila('Canceladas', `${c.num_canceladas || 0} (${dinero(c.total_canceladas)})`)}
+        ${c.num_devoluciones ? fila('Devoluciones', `${c.num_devoluciones} (${dinero(c.total_devoluciones)})`) : ''}
         ${(c.por_cajero || []).map((x) => fila(`${escaparHtml(x.cajero)} (${x.num_ventas})`, dinero(x.total))).join('')}
       </table></div>
     </div>
@@ -786,7 +790,7 @@ async function verCorteSup(id, { imprimir = false } = {}) {
     </div>`);
   modal.classList.add('grande');
   modal.querySelector('[data-cerrar]').addEventListener('click', cerrarModal);
-  modal.querySelector('[data-imprimir]').addEventListener('click', () => Impresion.imprimirCorte(c));
+  modal.querySelector('[data-imprimir]').addEventListener('click', () => Impresion.imprimirCorte(c, { copia: true }));
 }
 
 // ---------- Créditos de clientes de todas las farmacias ----------

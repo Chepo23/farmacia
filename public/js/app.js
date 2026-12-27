@@ -4,6 +4,7 @@ const App = {
   sucursales: [],
   config: null, // datos del negocio para tickets (Administración → Datos del ticket)
   apertura: null, // fondo de caja y tipo de cambio registrados al abrir el día
+  sinCorte: null, // el turno de otro día que se quedó sin corte, mientras no se haga o se decida seguirlo
   modalBloqueado: false, // impide cerrar el modal de apertura sin llenarlo
   alMostrarSeccion: {}, // cada módulo registra qué recargar al abrir su pestaña
 };
@@ -65,14 +66,18 @@ async function pedirAlServidor(ruta, opciones) {
     const error = new Error(datos.error || 'Error del servidor');
     error.codigo = datos.codigo;
     error.status = r.status;
+    error.datos = datos;
     throw error;
   }
   return datos;
 }
 
 function dinero(n) {
-  return '$' + (Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const valor = Math.round((Number(n) || 0) * 100) / 100;
+  return `${valor < 0 ? '-' : ''}$${Math.abs(valor).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
+
+const enDolares = (n) => `${(Number(n) || 0).toFixed(2)} USD`;
 
 function escaparHtml(texto) {
   const div = document.createElement('div');
@@ -81,13 +86,13 @@ function escaparHtml(texto) {
 }
 
 let temporizadorAviso = null;
-function aviso(mensaje, tipo = '') {
+function aviso(mensaje, tipo = '', ms = 3000) {
   const el = document.getElementById('aviso');
   el.textContent = mensaje;
   el.className = 'aviso ' + tipo;
   el.hidden = false;
   clearTimeout(temporizadorAviso);
-  temporizadorAviso = setTimeout(() => { el.hidden = true; }, 3000);
+  temporizadorAviso = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 // ---------- Modal genérico ----------
@@ -154,22 +159,24 @@ function dialogoAbierto() {
   return !document.getElementById('fondo-dialogo').hidden;
 }
 
-// Pregunta sí/no. Resuelve true o false.
+// Pregunta sí/no. Resuelve true o false; con un tercer botón (otro), 'otro' si se elige ese.
 // enfocarNo: el botón seleccionado de entrada es el de "no", para que un Enter perdido (por ejemplo,
 // el del lector de códigos) no confirme algo que borra.
-function confirmar({ titulo, mensaje = '', boton = 'Aceptar', peligro = false, botonNo = 'Cancelar', enfocarNo = false }) {
+function confirmar({ titulo, mensaje = '', boton = 'Aceptar', peligro = false, botonNo = 'Cancelar', enfocarNo = false, otro = '' }) {
   return new Promise((resolver) => {
     const dialogo = abrirDialogo(`
       <h3>${escaparHtml(titulo)}</h3>
       ${mensaje ? `<p>${escaparHtml(mensaje)}</p>` : ''}
       <div class="pie">
         <button class="boton" data-respuesta="no">${escaparHtml(botonNo)}</button>
+        ${otro ? `<button class="boton" data-respuesta="otro">${escaparHtml(otro)}</button>` : ''}
         <button class="boton ${peligro ? 'peligro' : 'exito'}" data-respuesta="si">${escaparHtml(boton)}</button>
       </div>`);
     if (enfocarNo) dialogo.querySelector('[data-respuesta="no"]').focus();
     let respuesta = false;
     alCerrarDialogo = () => resolver(respuesta);
     dialogo.querySelector('[data-respuesta="si"]').addEventListener('click', () => { respuesta = true; cerrarDialogo(); });
+    dialogo.querySelector('[data-respuesta="otro"]')?.addEventListener('click', () => { respuesta = 'otro'; cerrarDialogo(); });
     dialogo.querySelector('[data-respuesta="no"]').addEventListener('click', cerrarDialogo);
   });
 }
@@ -267,66 +274,118 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// ---------- Campos con números ----------
+// Lo que se escribió en un campo (el pago, lo contado en el corte, una cantidad…) solo cambia escribiendo: la
+// rueda del ratón mueve la lista o la ventana, y las flechas no suman ni quitan centavos.
+document.addEventListener('wheel', (e) => {
+  if (e.target !== document.activeElement || e.target.type !== 'number') return;
+  e.preventDefault();
+  for (let caja = e.target.parentElement; caja; caja = caja.parentElement) {
+    if (caja.scrollHeight > caja.clientHeight && /auto|scroll/.test(getComputedStyle(caja).overflowY)) {
+      caja.scrollBy(0, e.deltaY);
+      return;
+    }
+  }
+  window.scrollBy(0, e.deltaY);
+}, { passive: false });
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.target.type === 'number' && e.target.step === '0.01') e.preventDefault();
+});
+
 // ---------- Apertura de caja ----------
 // Antes de poder usar el sistema se registra el fondo de caja y el tipo de cambio.
 // Si la caja de la sucursal ya se abrió hoy, la sesión se une a ese turno sin preguntar.
+// Si falta el corte de un turno de otro día, primero se pregunta qué hacer con él.
 // cancelable: cuando se pide después de un corte (al cobrar o con "Abrir caja") se puede cancelar.
+// Regresa true si quedó un turno con el cual cobrar.
 async function pedirApertura({ cancelable = false } = {}) {
-  App.apertura = await api('/api/cortes/apertura');
+  const turno = await api('/api/cortes/turno');
+  App.apertura = turno.apertura;
+  App.sinCorte = turno.sin_corte;
+  if (App.sinCorte) return pedirCorteOlvidado({ cancelable });
   if (App.apertura) {
-    pintarInfoUsuario();
-    if (typeof pintarVenta === 'function') pintarVenta();
-    return;
+    pintarTurno();
+    return true;
   }
+  return ventanaApertura({ cancelable });
+}
 
+// Manda la apertura; si el tipo de cambio es muy distinto al de la última vez, primero pregunta. Regresa null
+// si el cajero lo va a corregir.
+async function enviarApertura(body, method = 'POST') {
+  try {
+    return await api('/api/cortes/apertura', { method, body });
+  } catch (err) {
+    if (err.codigo !== 'CONFIRMAR_TIPO_CAMBIO') throw err;
+    const asiEs = await confirmar({
+      titulo: 'Revisa el tipo de cambio', mensaje: err.message, boton: 'Sí, está bien', botonNo: 'No, corregirlo', enfocarNo: true,
+    });
+    return asiEs ? enviarApertura({ ...body, confirmado: true }, method) : null;
+  }
+}
+
+// corregir: { fondo_caja, tipo_cambio } del turno abierto, cuando se escribieron mal al abrir
+function ventanaApertura({ cancelable, corregir = null }) {
   App.modalBloqueado = true;
   const modal = abrirModal(`
-    <h3>Apertura de caja — ${escaparHtml(App.usuario.sucursal)}</h3>
-    <p>Registra con cuánto abre la caja y el tipo de cambio del día.</p>
+    <h3>${corregir ? 'Corregir la apertura de caja' : `Apertura de caja — ${escaparHtml(App.usuario.sucursal)}`}</h3>
+    <p>${corregir
+    ? 'Escribe con cuánto abrió de verdad la caja y a cuánto está el dólar. Lo que ya se cobró en dólares se queda como se cobró. El cambio queda registrado.'
+    : 'Registra con cuánto abre la caja y el tipo de cambio del día.'}</p>
     <div class="fila">
       <label>Fondo de caja ($)
-        <input type="number" id="apertura-fondo" step="0.01" min="0" placeholder="0.00">
+        <input type="number" id="apertura-fondo" step="0.01" min="0" placeholder="0.00" value="${corregir ? corregir.fondo_caja : ''}">
       </label>
       <label>Tipo de cambio (pesos por dólar)
-        <input type="number" id="apertura-cambio" step="0.01" min="0" placeholder="Ej. 18.50">
+        <input type="number" id="apertura-cambio" step="0.01" min="0" placeholder="Ej. 18.50" value="${corregir ? corregir.tipo_cambio : ''}">
       </label>
     </div>
     <div id="apertura-error" class="mensaje-error" hidden></div>
     <div class="pie">
       ${cancelable ? '<button class="boton" id="apertura-cancelar">Cancelar (Esc)</button>' : ''}
-      <button class="boton exito grande" id="apertura-guardar">Abrir la caja (Enter)</button>
+      <button class="boton exito grande" id="apertura-guardar">${corregir ? 'Guardar (Enter)' : 'Abrir la caja (Enter)'}</button>
     </div>
   `);
+  const campoFondo = modal.querySelector('#apertura-fondo');
+  const campoCambio = modal.querySelector('#apertura-cambio');
 
-  await new Promise((listo) => {
+  return new Promise((listo) => {
     function cancelar() {
       App.modalBloqueado = false;
       cerrarModal();
-      listo();
+      listo(false);
     }
     modal.querySelector('#apertura-cancelar')?.addEventListener('click', cancelar);
     modal.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && cancelable) { e.preventDefault(); cancelar(); }
     });
+    let guardando = false;
     async function guardar() {
+      if (guardando) return;
+      guardando = true;
       const errorEl = modal.querySelector('#apertura-error');
       errorEl.hidden = true;
       try {
-        App.apertura = await api('/api/cortes/apertura', {
-          method: 'POST',
-          body: {
-            fondo_caja: Number(modal.querySelector('#apertura-fondo').value),
-            tipo_cambio: Number(modal.querySelector('#apertura-cambio').value),
-          },
-        });
+        // Tal como se escribieron: un campo vacío no es un cero
+        const apertura = await enviarApertura({ fondo_caja: campoFondo.value, tipo_cambio: campoCambio.value }, corregir ? 'PUT' : 'POST');
+        if (!apertura) {
+          campoCambio.focus();
+          campoCambio.select();
+          return;
+        }
+        App.apertura = apertura;
         App.modalBloqueado = false;
         cerrarModal();
-        pintarInfoUsuario();
-        if (typeof pintarVenta === 'function') pintarVenta();
-        listo();
+        pintarTurno();
+        listo(true);
       } catch (err) {
         errorEl.textContent = err.message;
         errorEl.hidden = false;
+        const campo = err.codigo === 'TIPO_CAMBIO' ? campoCambio : campoFondo;
+        campo.focus();
+        campo.select();
+      } finally {
+        guardando = false;
       }
     }
     modal.querySelector('#apertura-guardar').addEventListener('click', guardar);
@@ -334,6 +393,96 @@ async function pedirApertura({ cancelable = false } = {}) {
       if (e.key === 'Enter' && e.target.id !== 'apertura-cancelar') { e.preventDefault(); guardar(); }
     });
   });
+}
+
+// La caja sigue con un turno de otro día: lo dijo el servidor, o la computadora se quedó prendida y ya cambió
+// el día. Regresa ese turno, o null si la caja está al día.
+function turnoDeOtroDia() {
+  if (App.sinCorte) return App.sinCorte;
+  return App.apertura && Date.now() >= App.apertura.vence ? App.apertura : null;
+}
+
+const textoDelDia = (texto) => new Date(String(texto).replace(' ', 'T'))
+  .toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
+
+// Falta el corte de un turno de otro día: se hace antes de abrir la caja de hoy, o se sigue con ese turno.
+function pedirCorteOlvidado({ cancelable }) {
+  const turno = App.sinCorte;
+  const hora = new Date(turno.fecha.replace(' ', 'T')).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' });
+  const lleva = [
+    turno.num_ventas && `${turno.num_ventas} ${turno.num_ventas === 1 ? 'venta' : 'ventas'} por ${dinero(turno.total_vendido)}`,
+    turno.num_abonos && `${turno.num_abonos} ${turno.num_abonos === 1 ? 'abono' : 'abonos'}`,
+    turno.num_movimientos && `${turno.num_movimientos} ${turno.num_movimientos === 1 ? 'entrada o salida' : 'entradas y salidas'} de efectivo`,
+  ].filter(Boolean).join(', ');
+  App.modalBloqueado = true;
+  const modal = abrirModal(`
+    <h3 tabindex="-1" style="outline:none">Falta un corte de caja</h3>
+    <p>La caja está abierta desde el <b>${escaparHtml(textoDelDia(turno.fecha))}</b> a las <b>${escaparHtml(hora)}</b>
+       (abrió ${escaparHtml(turno.usuario)} con <b>${dinero(turno.fondo_caja)}</b> de fondo) y no se ha hecho su corte. Lleva ${escaparHtml(lleva)}.</p>
+    <p><b>Hacer el corte:</b> cuenta el dinero de la caja y haz el corte de ese turno; después se abre la caja de hoy.</p>
+    <p><b>Seguir con ese turno:</b> lo de ese día y lo de hoy saldrán juntos en un solo corte, con el mismo fondo.</p>
+    <label>Tipo de cambio de hoy (pesos por dólar), si sigues con ese turno
+      <input type="number" id="turno-cambio" step="0.01" min="0" value="${turno.tipo_cambio || ''}" placeholder="Ej. 18.50">
+    </label>
+    <div id="turno-error" class="mensaje-error" hidden></div>
+    <div class="pie">
+      ${cancelable ? '<button class="boton" id="turno-cancelar">Cancelar (Esc)</button>' : ''}
+      <button class="boton" id="turno-seguir">Seguir con ese turno</button>
+      <button class="boton exito grande" id="turno-corte">Hacer el corte (F7)</button>
+    </div>`);
+  modal.querySelector('h3').focus(); // ni un código escaneado ni un Enter de más contestan esta ventana
+  modal.alEscanear = ({ campo, valor }) => {
+    if (campo.id === 'turno-cambio') campo.value = valor;
+    aviso('Primero elige qué hacer con el turno que no tiene corte', 'error');
+    return true;
+  };
+  return new Promise((listo) => {
+    function cerrar(resultado) {
+      App.modalBloqueado = false;
+      cerrarModal();
+      pintarTurno();
+      listo(resultado);
+    }
+    function hacerCorte() {
+      cerrar(false);
+      mostrarSeccion('corte');
+    }
+    async function seguir() {
+      const errorEl = modal.querySelector('#turno-error');
+      errorEl.hidden = true;
+      const campoCambio = modal.querySelector('#turno-cambio');
+      try {
+        const apertura = await enviarApertura({ continuar: true, tipo_cambio: campoCambio.value });
+        if (!apertura) {
+          campoCambio.focus();
+          campoCambio.select();
+          return;
+        }
+        App.apertura = apertura;
+        App.sinCorte = null;
+        cerrar(true);
+      } catch (err) {
+        if (err.codigo === 'TURNO_CERRADO') { // el corte se hizo mientras tanto, desde otra ventana
+          cerrar(await pedirApertura({ cancelable }));
+          return;
+        }
+        errorEl.textContent = err.message;
+        errorEl.hidden = false;
+      }
+    }
+    modal.querySelector('#turno-cancelar')?.addEventListener('click', () => cerrar(false));
+    modal.querySelector('#turno-seguir').addEventListener('click', seguir);
+    modal.querySelector('#turno-corte').addEventListener('click', hacerCorte);
+    modal.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && cancelable) { e.preventDefault(); cerrar(false); }
+      if (e.key === 'F7') { e.preventDefault(); hacerCorte(); }
+    });
+  });
+}
+
+function pintarTurno() {
+  pintarInfoUsuario();
+  if (typeof pintarVenta === 'function') pintarVenta();
 }
 
 function pintarInfoUsuario() {
@@ -355,10 +504,10 @@ async function revisarSincronizacion() {
   try {
     const estado = await api('/api/productos/sincronizacion');
     indicador.className = 'estado-sync';
-    if (estado.disponible === false) {
+    if (estado.falla) {
       indicador.classList.add('error');
-      indicador.innerHTML = '<svg class="icono"><use href="#i-nube"/></svg>Sin conexión con la central';
-      indicador.title = 'Se puede seguir vendiendo; el inventario se actualizará solo al volver el internet';
+      indicador.innerHTML = `<svg class="icono"><use href="#i-nube"/></svg>${escaparHtml(estado.falla.titulo)}`;
+      indicador.title = `${estado.falla.causa} Se puede seguir vendiendo; el inventario se actualizará solo cuando vuelva la conexión.`;
     } else if (estado.errores > 0) {
       indicador.classList.add('error');
       indicador.innerHTML = `<svg class="icono"><use href="#i-alerta"/></svg>${estado.errores} movimiento(s) con error`;
@@ -589,9 +738,9 @@ document.getElementById('estado-sync').addEventListener('click', async () => {
   if (!estado) {
     titulo = 'No se pudo revisar la conexión';
     explicacion = 'Intenta de nuevo en un momento.';
-  } else if (estado.disponible === false) {
-    titulo = 'Sin conexión con la central';
-    explicacion = 'Puedes seguir vendiendo e imprimiendo tickets: lo vendido se descuenta del inventario de la central en cuanto vuelva el internet. Mientras tanto no se pueden recibir apoyos, cargar cotizaciones ni cambiar productos.';
+  } else if (estado.falla) {
+    titulo = estado.falla.titulo;
+    explicacion = `${estado.falla.causa} Puedes seguir vendiendo e imprimiendo tickets: lo vendido se descuenta del inventario de la central en cuanto vuelva la conexión. Mientras tanto no se pueden recibir apoyos, cargar cotizaciones ni cambiar productos.`;
   } else if (estado.errores > 0) {
     titulo = `${estado.errores} movimiento(s) con error`;
     explicacion = 'Son movimientos de inventario que no se pudieron subir a la central después de varios intentos. El administrador los revisa en Administración → Sincronización con la central.';

@@ -12,6 +12,7 @@
 // supervision.mjs, que también usa el servidor de cada computadora.
 import { crearSupervision, describirCambiosProducto } from './supervision.mjs';
 import { crearVentasCentral } from './ventas.mjs';
+import { conCodigo, filtroBusqueda, ordenarEncontrados, patronesSinAcentos } from './busqueda.mjs';
 
 const COLUMNAS_PRODUCTO =
   'id,codigo_barras,descripcion,departamento,precio_costo,precio_venta,precio_mayoreo,cantidad_mayoreo,usa_inventario,activo,'
@@ -479,23 +480,31 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
     } catch {
       throw new ErrorApp('Código no válido');
     }
-    const { data } = await consultar(sb().from('productos').select(COLUMNAS_PRODUCTO).eq('codigo_barras', codigo).eq('activo', true).limit(1));
-    if (!data || !data.length) throw new ErrorApp('Producto no encontrado', { status: 404 });
-    const [producto] = await conExistencias([normalizarProducto(data[0])], usuario);
+    // Primero el código tal como se leyó; si no hay, el mismo con (o sin) el 0 del inicio
+    const { data } = await consultar(
+      conCodigo(sb().from('productos').select(COLUMNAS_PRODUCTO), codigo).eq('activo', true).limit(2)
+    );
+    const fila = (data || []).find((p) => String(p.codigo_barras) === codigo) || (data || [])[0];
+    if (!fila) throw new ErrorApp('Producto no encontrado', { status: 404 });
+    const [producto] = await conExistencias([normalizarProducto(fila)], usuario);
     return producto;
   });
 
   ruta('GET', /^\/api\/productos\/buscar$/, async ({ usuario, url }) => {
     const texto = String(url.searchParams.get('q') || '').trim();
-    let consulta = sb().from('productos').select(COLUMNAS_PRODUCTO).eq('activo', true);
-    if (texto) {
-      const patron = `"*${texto.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}*"`;
-      consulta = consulta.or(`descripcion.ilike.${patron},codigo_barras.ilike.${patron}`);
+    const activos = () => sb().from('productos').select(COLUMNAS_PRODUCTO).eq('activo', true);
+    if (!texto) {
+      const { data } = await consultar(activos().order('descripcion').limit(50));
+      return conExistencias((data || []).map(normalizarProducto), usuario);
     }
-    const { data } = await consultar(consulta.order('descripcion').limit(50));
-    const productos = (data || []).map(normalizarProducto);
-    productos.sort((a, b) => (b.codigo_barras === texto) - (a.codigo_barras === texto));
-    return conExistencias(productos, usuario);
+    // Los que dicen lo que se escribió y, aparte, los que solo cambian en un acento o una ñ
+    const parecidos = patronesSinAcentos(texto).reduce((consulta, patron) => consulta.ilike('descripcion', patron), activos());
+    const respuestas = await Promise.all([
+      consultar(activos().or(filtroBusqueda(texto)).order('descripcion').limit(50)),
+      consultar(parecidos.order('descripcion').limit(300)),
+    ]);
+    const encontrados = new Map(respuestas.flatMap(({ data }) => data || []).map((p) => [Number(p.id), normalizarProducto(p)]));
+    return conExistencias(ordenarEncontrados([...encontrados.values()], texto).slice(0, 50), usuario);
   });
 
   ruta('GET', /^\/api\/productos\/(\d+)\/kardex$/, async ({ usuario, params, url }) => {
@@ -668,7 +677,7 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
     if (existenciaInicial < 0) throw new ErrorApp('Existencia inicial no válida');
     if (minimoInicial < 0) throw new ErrorApp('Mínimo inicial no válido');
     if (datos.codigo_barras) {
-      const { data: existente } = await consultar(sb().from('productos').select('id').eq('codigo_barras', datos.codigo_barras).limit(1));
+      const { data: existente } = await consultar(conCodigo(sb().from('productos').select('id'), datos.codigo_barras).limit(1));
       if (existente && existente.length) throw new ErrorApp('Ya existe un producto con ese código de barras');
     }
     const { data } = await consultar(sb().from('productos').insert({ ...datos, activo: true }).select(COLUMNAS_PRODUCTO));

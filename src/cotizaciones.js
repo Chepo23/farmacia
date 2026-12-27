@@ -5,10 +5,10 @@
 // - Sin central viven en SQLite.
 // El precio cotizado se respeta DIAS_VIGENCIA días; después se cobran los precios de hoy.
 // Al cobrarla, la cotización se aparta primero (enviada -> vendida) para que dos cajas no la
-// cobren dos veces; si la venta falla, se libera.
+// cobren dos veces; si la venta falla o se cancela, se suelta y queda otra vez por cobrar.
 const db = require('./db');
 const catalogo = require('./catalogo');
-const { ErrorApp, modoCentral, consultar, sb } = require('./central');
+const { ErrorApp, modoCentral, centralDisponible, consultar, sb } = require('./central');
 
 const DIAS_VIGENCIA = 7;
 const MAX_RENGLONES = 200;
@@ -48,6 +48,7 @@ async function nombres({ sucursales = [], usuarios = [] }) {
 }
 
 async function filaPorId(id) {
+  await soltarPendientes();
   if (modoCentral()) {
     const { data } = await consultar(sb().from('cotizaciones').select('*').eq('id', Number(id)).limit(1));
     return data && data[0] ? data[0] : null;
@@ -129,6 +130,7 @@ async function listar(usuario, { bandeja = 'recibidas', estado = '' } = {}) {
     throw new ErrorApp('Solo el administrador de la central ve todas las cotizaciones', { status: 403 });
   }
   const filtro = ESTADOS.includes(estado) ? estado : '';
+  await soltarPendientes();
   let filas;
   if (modoCentral()) {
     let consulta = sb().from('cotizaciones').select('*');
@@ -159,6 +161,7 @@ async function cargar(id, usuario) {
 
 // Para el aviso del botón en la caja: cuántas esperan cobro en la sucursal y cuántas son para el usuario
 async function pendientes(usuario) {
+  await soltarPendientes();
   const sucursalId = Number(usuario.sucursal_id);
   let filas;
   if (modoCentral()) {
@@ -324,12 +327,12 @@ async function crear(usuario, cuerpo = {}) {
   return cargar(fila.id, usuario);
 }
 
-// Cambia el estado solo si sigue en el esperado; devuelve true si lo cambió
-async function cambiarEstado(id, cambios, esperado, { sinFolioDeVenta = false } = {}) {
+// Cambia el estado solo si sigue en el esperado (y, con marca, si es ese apartado); devuelve true si lo cambió
+async function cambiarEstado(id, cambios, esperado, { marca = null } = {}) {
   if (modoCentral()) {
     let consulta = sb().from('cotizaciones').update({ ...cambios, updated_at: new Date().toISOString() })
       .eq('id', Number(id)).eq('estado', esperado);
-    if (sinFolioDeVenta) consulta = consulta.is('vendida_folio', null);
+    if (marca) consulta = consulta.eq('vendida_fecha', marca);
     const { data } = await consultar(consulta.select('id'));
     return Boolean(data && data.length);
   }
@@ -337,9 +340,9 @@ async function cambiarEstado(id, cambios, esperado, { sinFolioDeVenta = false } 
   return db
     .prepare(
       `UPDATE cotizaciones SET ${campos.map((c) => `${c} = @${c}`).join(', ')}
-       WHERE id = @__id AND estado = @__esperado ${sinFolioDeVenta ? 'AND vendida_folio IS NULL' : ''}`
+       WHERE id = @__id AND estado = @__esperado ${marca ? 'AND vendida_fecha = @__marca' : ''}`
     )
-    .run({ ...cambios, __id: Number(id), __esperado: esperado }).changes > 0;
+    .run({ ...cambios, __id: Number(id), __esperado: esperado, ...(marca ? { __marca: marca } : {}) }).changes > 0;
 }
 
 async function cancelar(id, usuario) {
@@ -368,24 +371,51 @@ async function paraVenta(id, usuario) {
   return { id: Number(c.id), folio: Number(c.folio), cliente: c.cliente || '', vigente: vigente(c), precios };
 }
 
-// enviada -> vendida (antes de guardar la venta)
+// enviada -> vendida (antes de guardar la venta). Regresa la marca del apartado: la hora exacta en que se hizo. Con
+// ella se suelta ese y no el de otra caja.
 async function apartar(id, usuario) {
-  const hecho = await cambiarEstado(id, {
-    estado: 'vendida', vendida_por: Number(usuario.id), vendida_fecha: new Date().toISOString(), vendida_folio: null,
-  }, 'enviada');
-  if (!hecho) throw new ErrorApp('Otra caja acaba de cobrar o cancelar esta cotización', { codigo: 'COTIZACION_USADA' });
-}
-
-async function confirmarVenta(id, folioVenta) {
-  await cambiarEstado(id, { vendida_folio: Number(folioVenta) }, 'vendida', { sinFolioDeVenta: true });
-}
-
-// Si la venta no se pudo guardar, la cotización vuelve a quedar disponible
-async function liberar(id) {
+  const marca = new Date().toISOString();
+  let hecho;
   try {
-    await cambiarEstado(id, { estado: 'enviada', vendida_por: null, vendida_fecha: null }, 'vendida', { sinFolioDeVenta: true });
+    hecho = await cambiarEstado(id, {
+      estado: 'vendida', vendida_por: Number(usuario.id), vendida_fecha: marca, vendida_folio: null,
+    }, 'enviada');
   } catch (error) {
-    console.error('No se pudo liberar la cotización', id, error.message);
+    // Sin respuesta no se sabe si quedó apartada, y no va a haber venta
+    if (error.sinConexion) anotarPorSoltar(id, marca);
+    throw error;
+  }
+  if (!hecho) throw new ErrorApp('Otra caja acaba de cobrar o cancelar esta cotización', { codigo: 'COTIZACION_USADA' });
+  return marca;
+}
+
+async function confirmarVenta(id, marca, folioVenta) {
+  await cambiarEstado(id, { vendida_folio: Number(folioVenta) }, 'vendida', { marca });
+}
+
+const anotarPorSoltar = (id, marca) => db
+  .prepare('INSERT OR IGNORE INTO cotizaciones_por_soltar (cotizacion_id, marca) VALUES (?, ?)').run(Number(id), marca);
+
+// La venta no se guardó o se canceló: la cotización vuelve a quedar por cobrar. false si se hará después, cuando
+// vuelva la conexión.
+async function soltar(id, marca) {
+  anotarPorSoltar(id, marca);
+  await soltarPendientes();
+  return !db.prepare('SELECT 1 FROM cotizaciones_por_soltar WHERE cotizacion_id = ? AND marca = ?').get(Number(id), marca);
+}
+
+// La caja pregunta cada minuto cuántas cotizaciones hay por cobrar: ahí se suelta lo que haya quedado de antes
+async function soltarPendientes() {
+  const lista = db.prepare('SELECT cotizacion_id, marca FROM cotizaciones_por_soltar').all();
+  for (const { cotizacion_id: id, marca } of lista) {
+    if (modoCentral() && !centralDisponible()) return;
+    try {
+      await cambiarEstado(id, { estado: 'enviada', vendida_por: null, vendida_fecha: null, vendida_folio: null }, 'vendida', { marca });
+    } catch (error) {
+      if (error.sinConexion) return;
+      console.error('No se pudo dejar por cobrar la cotización', id, error.message);
+    }
+    db.prepare('DELETE FROM cotizaciones_por_soltar WHERE cotizacion_id = ? AND marca = ?').run(id, marca);
   }
 }
 
@@ -401,5 +431,5 @@ module.exports = {
   paraVenta,
   apartar,
   confirmarVenta,
-  liberar,
+  soltar,
 };

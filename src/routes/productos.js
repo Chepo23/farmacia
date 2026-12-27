@@ -170,7 +170,8 @@ router.post('/inventario/lote', manejar(async (req, res) => {
       nota: `Conteo físico: el sistema tenía ${r.alContar} y se contaron ${r.contado}${nota ? ` — ${nota}` : ''}`,
     });
   }
-  const resultados = movimientos.length ? await inventario.aplicar(movimientos, { usuarioId: req.usuario.id }) : [];
+  const resultados = movimientos.length
+    ? await inventario.aplicar(movimientos, { usuarioId: req.usuario.id, alDia: tipo === 'conteo' }) : [];
   res.json({ ok: true, aplicados: movimientos.length, sin_diferencia: sinDiferencia, omitidos, existencias: resultados });
 }));
 

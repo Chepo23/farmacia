@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { escenarioCentral, escenarioLocal, entrar } = require('../helpers/escenario');
 const { crearNube } = require('../helpers/nube');
+const { esperar } = require('../helpers/temporal');
 
 const PARACETAMOL = '7501234567893';
 const VITAMINA = '7509876543213';
@@ -153,6 +154,60 @@ test('cotizaciones del jefe cobradas en la sucursal (con la central)', async (t)
     assert.deepEqual({ ...fila }, { estado: 'enviada', vendida_por: null, vendida_folio: null });
   });
 
+  await t.test('si se cancela la venta, la cotización se puede volver a cobrar', async () => {
+    const c = (await cotizar({ destino_sucursal_id: 2, renglones: [{ producto_id: 1, cantidad: 2, precio_unitario: 20 }] })).body;
+    const fila = () => ({ ...central.db.prepare('SELECT estado, vendida_por, vendida_fecha, vendida_folio FROM cotizaciones WHERE id = ?').get(c.id) });
+    const porCobrar = { estado: 'enviada', vendida_por: null, vendida_fecha: null, vendida_folio: null };
+    const cobrar = () => caja.post('/api/ventas', venta(c.id, [{ producto_id: 1, cantidad: 2 }]));
+    const cancelar = (v) => caja.post(`/api/ventas/${v.body.ventaId}/cancelar`, { motivo: 'El cliente vuelve al rato' });
+    const primeraVenta = await cobrar();
+    assert.equal(primeraVenta.body.total, 40);
+    const cancelada = await cancelar(primeraVenta);
+    assert.equal(cancelada.status, 200, JSON.stringify(cancelada.body));
+    assert.deepEqual(cancelada.body.cotizacion, { id: c.id, folio: c.folio, disponible: true });
+    assert.deepEqual(fila(), porCobrar);
+    const segunda = await cobrar();
+    assert.equal(segunda.status, 200, JSON.stringify(segunda.body));
+    assert.equal(segunda.body.total, 40, 'con el precio que se le cotizó');
+    assert.equal(fila().vendida_folio, segunda.body.folio);
+
+    // Sin internet: se cancela, y la cotización vuelve a quedar por cobrar cuando regresa
+    central.simularCaida(true);
+    const sinInternet = await cancelar(segunda);
+    central.simularCaida(false);
+    assert.equal(sinInternet.status, 200, JSON.stringify(sinInternet.body));
+    assert.deepEqual(sinInternet.body.cotizacion, { id: c.id, folio: c.folio, disponible: false });
+    assert.equal(fila().estado, 'vendida');
+    for (let i = 0; i < 40 && fila().estado === 'vendida'; i += 1) {
+      await caja.get('/api/cotizaciones/pendientes');
+      await esperar(150);
+    }
+    assert.deepEqual(fila(), porCobrar);
+
+    // Se pierde la respuesta justo al apartarla: no hay venta y tampoco se queda como cobrada
+    let perdida = false;
+    central.perderRespuesta((metodo, ruta) => {
+      if (perdida || metodo !== 'PATCH' || !ruta.startsWith('/rest/v1/cotizaciones')) return false;
+      perdida = true;
+      return true;
+    });
+    const aMedias = await cobrar();
+    assert.equal(aMedias.body.codigo, 'COTIZACION_SIN_CONEXION');
+    assert.equal(fila().estado, 'vendida', 'sí se había apartado');
+    let tercera = await cobrar();
+    for (let i = 0; i < 40 && tercera.body.codigo; i += 1) {
+      await esperar(150);
+      tercera = await cobrar();
+    }
+    assert.equal(tercera.status, 200, JSON.stringify(tercera.body));
+    assert.equal(fila().vendida_folio, tercera.body.folio);
+
+    // Lo que quedó de una venta anterior no suelta la que ya se volvió a cobrar
+    assert.equal((await cancelar(primeraVenta)).status, 400, 'ya estaba cancelada');
+    await caja.get('/api/cotizaciones/pendientes');
+    assert.equal(fila().estado, 'vendida');
+  });
+
   await t.test('el jefe la cancela y la sucursal ya no la puede cobrar; las de otra sucursal no se ven', async () => {
     const otra = (await cotizar({ destino_sucursal_id: 2, renglones: [{ producto_id: 1, cantidad: 1 }] })).body;
     const noPuede = await nube.pedir('POST', `/api/cotizaciones/${otra.id}/cancelar`, { token: cajeroCel });
@@ -294,6 +349,12 @@ test('cotizaciones y nota de recepción sin Supabase (una sola computadora)', as
     assert.equal(otra.body.codigo, 'COTIZACION_USADA');
     const cancelar = await admin.post(`/api/cotizaciones/${c.body.id}/cancelar`, {});
     assert.equal(cancelar.status, 400, 'una cotización cobrada ya no se cancela');
+    // Pero si se cancela la venta, vuelve a quedar por cobrar
+    const deshecha = await admin.post(`/api/ventas/${r.body.ventaId}/cancelar`, { motivo: 'Se equivocó' });
+    assert.deepEqual(deshecha.body.cotizacion, { id: c.body.id, folio: 1, disponible: true });
+    assert.equal((await admin.get(`/api/cotizaciones/${c.body.id}`)).body.estado, 'enviada');
+    const nueva = await admin.post('/api/ventas', venta(c.body.id, [{ producto_id: alta.body.id, cantidad: 2 }]));
+    assert.equal(nueva.body.total, 50, JSON.stringify(nueva.body));
   });
 
   await t.test('la nota de la revisión con el celular queda en el apoyo', async () => {

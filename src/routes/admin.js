@@ -9,7 +9,7 @@ const db = require('../db');
 const { hashPassword } = require('../passwords');
 const { requiereAdmin } = require('../auth');
 const bitacora = require('../bitacora');
-const { modoCentral, centralDisponible, consultar, sb, manejar, ErrorApp } = require('../central');
+const { modoCentral, centralDisponible, consultar, leer, sb, manejar, ErrorApp } = require('../central');
 
 const router = express.Router();
 
@@ -58,7 +58,7 @@ function validarSucursal(body) {
 router.get('/sucursales', manejar(async (req, res) => {
   if (modoCentral() && centralDisponible()) {
     try {
-      const { data } = await consultar(sb().from('sucursales').select('*').order('id'));
+      const { data } = await leer(sb().from('sucursales').select('*').order('id'));
       db.transaction(() => { for (const s of data || []) guardarSucursalLocal(s); })();
       return res.json((data || []).filter((s) => s.activa !== false).map((s) => ({ ...s, es_central: s.es_central ? 1 : 0 })));
     } catch (error) {

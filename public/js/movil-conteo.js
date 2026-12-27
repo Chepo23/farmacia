@@ -172,7 +172,7 @@ function informarDia(texto, { error = false } = {}) {
   else aviso(texto.replace(/<[^>]+>/g, ''), error ? 'error' : 'exito');
 }
 
-const renglonDiaPorCodigo = (codigo) => (M.dia.conteo?.renglones || []).find((r) => r.codigo_barras && r.codigo_barras === codigo);
+const renglonDiaPorCodigo = (codigo) => (M.dia.conteo?.renglones || []).find((r) => mismoCodigo(r.codigo_barras, codigo));
 
 function pedirMotivoDia(renglon) {
   return new Promise((resolver) => {
@@ -275,8 +275,10 @@ async function escaneoEnDia(codigo) {
 async function capturarEnDia(texto) {
   const porCodigo = renglonDiaPorCodigo(texto);
   if (porCodigo) return contarRenglonDia(porCodigo);
-  const buscado = texto.toLowerCase();
-  const coinciden = M.dia.conteo.renglones.filter((r) => r.descripcion.toLowerCase().includes(buscado));
+  // Sin acentos ni eñes y con las palabras en cualquier orden, como en las demás búsquedas
+  const sinAcentos = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const palabras = sinAcentos(texto).split(/\s+/).filter(Boolean);
+  const coinciden = M.dia.conteo.renglones.filter((r) => palabras.every((w) => sinAcentos(r.descripcion).includes(w)));
   if (coinciden.length === 1) return contarRenglonDia(coinciden[0]);
   if (!coinciden.length) {
     aviso(`"${texto}" no está en esta lista`, 'error');

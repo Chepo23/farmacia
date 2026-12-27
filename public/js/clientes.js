@@ -17,7 +17,7 @@ async function cargarClientes() {
         <td>${escaparHtml(c.sucursal)}</td>
         <td class="${c.credito_autorizado ? 'texto-verde' : 'texto-rojo'}">${c.credito_autorizado ? 'Sí' : 'No'}</td>
         <td class="num">${c.limite_credito > 0 ? `${dinero(c.limite_credito)}<br><small>disponible ${dinero(c.credito_disponible)}</small>` : 'Sin límite'}</td>
-        <td class="num ${c.saldo > 0 ? 'texto-rojo' : ''}">${dinero(c.saldo)}</td>
+        <td class="num ${c.saldo > 0 ? 'texto-rojo' : ''}">${c.saldo < 0 ? `${dinero(-c.saldo)}<br><small>a favor</small>` : dinero(c.saldo)}</td>
         <td style="white-space:nowrap">
           <button class="boton chico primario" data-accion="estado" data-id="${c.id}">Estado de cuenta</button>
           <button class="boton chico ${c.prestamos_pendientes ? 'advertencia' : ''}" data-accion="prestamos" data-id="${c.id}"
@@ -32,20 +32,22 @@ async function cargarClientes() {
 
 function formularioCliente(c = {}) {
   const esNuevo = !c.id;
+  const deAdmin = App.usuario.rol === 'admin'; // el crédito lo decide un administrador
   const modal = abrirModal(`
     <h3>${esNuevo ? 'Nuevo cliente' : 'Editar cliente'}</h3>
     <label>Nombre <input type="text" id="cli-nombre" value="${escaparHtml(c.nombre || '')}" maxlength="120"></label>
     <div class="fila">
       <label>Teléfono <input type="text" id="cli-telefono" value="${escaparHtml(c.telefono || '')}" maxlength="40"></label>
-      <label>Límite de crédito (0 = sin límite) <input type="number" id="cli-limite" step="0.01" min="0" value="${c.limite_credito ?? 0}"></label>
+      <label>Límite de crédito (0 = sin límite) <input type="number" id="cli-limite" step="0.01" min="0" value="${c.limite_credito ?? 0}" ${deAdmin ? '' : 'disabled'}></label>
     </div>
     <label>Notas
       <textarea id="cli-notas" rows="3" placeholder="Observaciones sobre el cliente…" maxlength="500">${escaparHtml(c.notas || '')}</textarea>
     </label>
     <label style="flex-direction:row; align-items:center; gap:8px">
-      <input type="checkbox" id="cli-credito" ${c.credito_autorizado ? 'checked' : ''} style="width:auto">
+      <input type="checkbox" id="cli-credito" ${c.credito_autorizado ? 'checked' : ''} ${deAdmin ? '' : 'disabled'} style="width:auto">
       Crédito autorizado (puede comprar fiado)
     </label>
+    ${deAdmin ? '' : '<p class="texto-suave">El crédito y su límite los pone un administrador.</p>'}
     <div id="cli-error" class="mensaje-error" hidden></div>
     <div class="pie">
       <button class="boton" id="cli-cancelar">Cancelar</button>
@@ -62,9 +64,8 @@ function formularioCliente(c = {}) {
         body: {
           nombre: modal.querySelector('#cli-nombre').value,
           telefono: modal.querySelector('#cli-telefono').value,
-          limite_credito: modal.querySelector('#cli-limite').value,
           notas: modal.querySelector('#cli-notas').value,
-          credito_autorizado: modal.querySelector('#cli-credito').checked,
+          ...(deAdmin ? { limite_credito: modal.querySelector('#cli-limite').value, credito_autorizado: modal.querySelector('#cli-credito').checked } : {}),
         },
       });
       cerrarModal();
@@ -90,7 +91,7 @@ async function estadoDeCuenta(clienteId) {
   const modal = abrirModal(`
     <h3>Estado de cuenta — ${escaparHtml(c.nombre)}</h3>
     <div class="tarjetas-resumen">
-      <div class="tarjeta-dato"><small>Debe</small><b class="${c.saldo > 0 ? 'texto-rojo' : ''}">${dinero(c.saldo)}</b></div>
+      <div class="tarjeta-dato"><small>${c.saldo < 0 ? 'A favor' : 'Debe'}</small><b class="${c.saldo > 0 ? 'texto-rojo' : ''}">${dinero(Math.abs(c.saldo))}</b></div>
       <div class="tarjeta-dato"><small>Límite</small><b>${c.limite_credito > 0 ? dinero(c.limite_credito) : 'Sin límite'}</b></div>
       <div class="tarjeta-dato"><small>Disponible</small><b>${c.credito_disponible != null ? dinero(c.credito_disponible) : 'Sin límite'}</b></div>
       <div class="tarjeta-dato"><small>Total abonado</small><b>${dinero(c.total_abonos)}</b></div>
@@ -106,18 +107,18 @@ async function estadoDeCuenta(clienteId) {
     <div class="acciones">
       <button class="boton" id="abono-todo">Liquidar todo (${dinero(c.saldo)})</button>
       <button class="boton exito" id="abono-guardar"><svg class="icono"><use href="#i-imprimir"/></svg>Registrar abono e imprimir comprobante</button>
-    </div>` : '<div class="franja-aviso info">El cliente no tiene saldo pendiente.</div>'}
+    </div>` : `<div class="franja-aviso info">El cliente no tiene saldo pendiente${c.saldo < 0 ? `. Tiene ${dinero(-c.saldo)} a favor: se toman en cuenta en su próxima compra a crédito` : ''}.</div>`}
     <div id="abono-error" class="mensaje-error" hidden></div>
     <div class="contenedor-tabla estado-cuenta-tabla">
       <table class="tabla">
         <thead><tr><th>Fecha</th><th>Concepto</th><th class="num">Cargo</th><th class="num">Abono</th><th class="num">Saldo</th><th></th></tr></thead>
-        <tbody>${movimientos.map((m) => `<tr class="${m.tipo === 'abono' ? 'fila-abono' : ''}">
+        <tbody>${movimientos.map((m) => `<tr class="${m.cancelado ? 'texto-suave' : m.tipo === 'abono' ? 'fila-abono' : ''}">
           <td style="white-space:nowrap">${escaparHtml(m.fecha)}</td>
           <td>${escaparHtml(m.concepto)}${m.partidas ? `<span class="partidas-cargo">${m.partidas.map((p) => `${p.cantidad} × ${escaparHtml(p.descripcion)} (${dinero(p.importe)})`).join(' · ')}</span>` : ''}</td>
           <td class="num">${m.cargo ? dinero(m.cargo) : ''}</td>
           <td class="num">${m.abono ? dinero(m.abono) : ''}</td>
           <td class="num"><b>${dinero(m.saldo)}</b></td>
-          <td>${m.abono_id ? `<button class="boton chico" data-abono="${m.abono_id}" title="Reimprimir comprobante"><svg class="icono"><use href="#i-imprimir"/></svg></button>` : ''}</td>
+          <td>${m.abono_id ? `<button class="boton chico" data-abono="${m.abono_id}" title="Reimprimir comprobante"><svg class="icono"><use href="#i-imprimir"/></svg></button>${App.usuario.rol === 'admin' && !m.cancelado ? ` <button class="boton chico peligro-suave" data-cancelar-abono="${m.abono_id}" title="Cancelar este abono (si se registró mal)"><svg class="icono"><use href="#i-x"/></svg></button>` : ''}` : ''}</td>
         </tr>`).join('') || '<tr><td colspan="6" class="vacio">Sin compras a crédito ni abonos</td></tr>'}</tbody>
       </table>
     </div>
@@ -133,11 +134,14 @@ async function estadoDeCuenta(clienteId) {
   modal.querySelectorAll('button[data-abono]').forEach((boton) => {
     boton.addEventListener('click', async () => {
       try {
-        Impresion.imprimirAbono(await api(`/api/clientes/${clienteId}/abonos/${boton.dataset.abono}`));
+        Impresion.imprimirAbono(await api(`/api/clientes/${clienteId}/abonos/${boton.dataset.abono}`), { copia: true });
       } catch (err) {
         aviso(err.message, 'error');
       }
     });
+  });
+  modal.querySelectorAll('button[data-cancelar-abono]').forEach((boton) => {
+    boton.addEventListener('click', () => cancelarAbono(c, c.movimientos.find((m) => m.abono_id === Number(boton.dataset.cancelarAbono))));
   });
   modal.querySelector('#abono-todo')?.addEventListener('click', () => {
     modal.querySelector('#abono-monto').value = c.saldo.toFixed(2);
@@ -164,6 +168,36 @@ async function estadoDeCuenta(clienteId) {
       errorEl.hidden = false;
     }
   });
+}
+
+// Un abono que se registró mal (otro cliente, otra cantidad): lo cancela un administrador, con el motivo
+async function cancelarAbono(cliente, m) {
+  const motivo = await pedirTexto({
+    titulo: `Cancelar el abono de ${dinero(m.monto)}`,
+    mensaje: `${cliente.nombre} vuelve a deber ${dinero(m.monto)}. ${m.en_corte ? 'Ese abono ya entró en un corte de caja, que no cambia.' : 'Ya no cuenta en el corte de este turno.'}`,
+    etiqueta: 'Motivo',
+    boton: 'Cancelar el abono',
+  });
+  if (motivo === null) return;
+  let devolver = false;
+  if (m.en_corte && m.forma_pago !== 'tarjeta') {
+    devolver = await confirmar({
+      titulo: '¿El dinero sí se había recibido?',
+      mensaje: `Si se recibió, salen ${dinero(m.monto)} de la caja de hoy: se los regresas al cliente, o los abonas a la cuenta correcta (al registrar ese abono vuelven a entrar). Si nunca se recibió, no sale nada.`,
+      boton: `Sí, salen ${dinero(m.monto)} de la caja`,
+      otro: 'No se recibió',
+      botonNo: 'Regresar',
+    });
+    if (!devolver) return;
+  }
+  try {
+    const r = await api(`/api/clientes/${cliente.id}/abonos/${m.abono_id}/cancelar`, { method: 'POST', body: { motivo, devolver_efectivo: devolver === true } });
+    aviso(`Abono cancelado. ${cliente.nombre} debe ${dinero(r.saldo)}`, 'exito', 6000);
+    cargarClientes();
+    estadoDeCuenta(cliente.id);
+  } catch (err) {
+    aviso(err.message, 'error', 6000);
+  }
 }
 
 // ---------- Préstamos de medicamento (por ejemplo, a farmacias que no son del jefe) ----------
@@ -251,38 +285,52 @@ function nuevoPrestamo(cliente) {
     modal.querySelector('#pre-resultados-caja').hidden = true;
     pintar();
   }
-  async function buscar() {
-    const entrada = modal.querySelector('#pre-buscar');
-    const texto = entrada.value.trim();
-    if (!texto) return;
+  // El campo se vacía al buscar y lo escaneado se forma: si la central tarda, dos códigos no se juntan en uno
+  const entrada = modal.querySelector('#pre-buscar');
+  let enFila = Promise.resolve();
+  function buscar(escrito) {
+    const texto = escrito.trim();
+    entrada.value = '';
+    entrada.focus();
+    if (texto) enFila = enFila.then(() => buscarUno(texto));
+  }
+  async function buscarUno(texto) {
+    const corregir = () => { if (entrada.value === '') { entrada.value = texto; entrada.select(); } };
     mostrarError('');
     try {
       agregar(await api('/api/productos/codigo/' + encodeURIComponent(texto)));
-      entrada.value = '';
       return;
     } catch (err) {
-      if (err.status !== 404) { mostrarError(err.message); return; }
+      if (err.status !== 404) { mostrarError(err.message); corregir(); return; }
     }
     try {
       resultados = await api('/api/productos/buscar?q=' + encodeURIComponent(texto));
     } catch (err) {
       mostrarError(err.message);
+      corregir();
       return;
     }
+    corregir();
     modal.querySelector('#pre-resultados').innerHTML = resultados.map((p, k) => `<tr class="fila-clic" data-resultado="${k}">
       <td>${escaparHtml(p.descripcion)}${p.codigo_barras ? `<br><small>${escaparHtml(p.codigo_barras)}</small>` : ''}</td>
       <td class="num">${p.usa_inventario ? p.existencia_local ?? '' : '—'}</td></tr>`).join('') || '<tr><td class="vacio">Sin resultados</td></tr>';
     modal.querySelector('#pre-resultados-caja').hidden = false;
   }
-  modal.querySelector('#pre-buscar').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); buscar(); }
+  entrada.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); buscar(entrada.value); }
   });
+  // Un código escaneado con el cursor en una cantidad es otro producto que se llevan, no esa cantidad
+  modal.alEscanear = ({ texto, campo, valor }) => {
+    if (esCampo(campo) && campo.isConnected) campo.value = valor;
+    buscar(texto);
+    return true;
+  };
   modal.querySelector('#pre-resultados').addEventListener('click', (e) => {
     const fila = e.target.closest('tr[data-resultado]');
     if (fila) {
       agregar(resultados[Number(fila.dataset.resultado)]);
-      modal.querySelector('#pre-buscar').value = '';
-      modal.querySelector('#pre-buscar').focus();
+      entrada.value = '';
+      entrada.focus();
     }
   });
   modal.querySelector('#pre-renglones').addEventListener('change', (e) => {
@@ -405,7 +453,7 @@ document.getElementById('cuerpo-clientes').addEventListener('click', async (e) =
   if (boton.dataset.accion === 'baja') {
     const confirmado = await confirmar({
       titulo: 'Dar de baja al cliente',
-      mensaje: `¿Dar de baja a "${cliente.nombre}"? Solo se puede si no debe nada. Su historial se conserva.`,
+      mensaje: `¿Dar de baja a "${cliente.nombre}"? Solo se puede si no debe dinero ni producto prestado. Su historial se conserva.`,
       boton: 'Dar de baja',
       peligro: true,
     });

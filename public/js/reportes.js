@@ -36,6 +36,9 @@ async function generarReporte() {
   poner('rep-tarjeta', dinero(r.tarjeta));
   poner('rep-credito', dinero(r.credito));
   poner('rep-abonos', dinero(r.abonos.total));
+  document.getElementById('rep-devoluciones').innerHTML = r.devoluciones?.num
+    ? `${r.devoluciones.num} <small>${dinero(r.devoluciones.total)}</small>`
+    : '0';
   document.getElementById('rep-canceladas').innerHTML = r.canceladas.num
     ? `${r.canceladas.num} <small>${dinero(r.canceladas.total)}</small>`
     : '0';

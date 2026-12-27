@@ -1,26 +1,39 @@
 // Corte de caja: lo vendido en el turno, el efectivo que debe haber y el que se contó
 const Corte = { pendiente: null };
 
+const conMayuscula = (texto) => texto.charAt(0).toUpperCase() + texto.slice(1);
+
+// Lo contado menos lo esperado, en pesos y en dólares (null = falta contarlo)
+function diferenciasDelCorte() {
+  const p = Corte.pendiente || {};
+  const contado = document.getElementById('corte-contado').value;
+  const usd = document.getElementById('corte-usd-contado').value;
+  const resta = (valor, esperado) => Math.round((Number(valor) - (Number(esperado) || 0)) * 100) / 100;
+  return {
+    pesos: contado === '' ? null : resta(contado, p.efectivo_esperado),
+    usd: !(p.usd_recibidos > 0) ? 0 : usd === '' ? null : resta(usd, p.usd_recibidos),
+  };
+}
+
+// "faltan $50.00 y 5.00 USD", "sobran $20.00"... Vacío si todo cuadra.
+function textoDiferencias(pesos, usd) {
+  const lista = [[Number(pesos) || 0, dinero], [Number(usd) || 0, enDolares]];
+  const con = (signo) => lista.filter(([n]) => Math.abs(n) >= 0.005 && Math.sign(n) === signo).map(([n, escribir]) => escribir(Math.abs(n))).join(' y ');
+  return [con(-1) && `faltan ${con(-1)}`, con(1) && `sobran ${con(1)}`].filter(Boolean).join(', ');
+}
+
 function pintarDiferencia() {
   const el = document.getElementById('corte-diferencia');
-  const campo = document.getElementById('corte-contado');
-  if (!Corte.pendiente || campo.value === '') {
+  const { pesos, usd } = diferenciasDelCorte();
+  if (!Corte.pendiente || pesos === null) {
     el.hidden = true;
     return;
   }
-  const diferencia = Math.round((Number(campo.value) - Corte.pendiente.efectivo_esperado) * 100) / 100;
+  const texto = textoDiferencias(pesos, usd);
+  const faltaContar = usd === null ? 'Falta contar los dólares' : '';
   el.hidden = false;
-  el.className = 'diferencia-corte';
-  if (Math.abs(diferencia) < 0.005) {
-    el.classList.add('cuadra');
-    el.textContent = 'La caja cuadra exacto ✔';
-  } else if (diferencia > 0) {
-    el.classList.add('sobrante');
-    el.textContent = `Sobran ${dinero(diferencia)}`;
-  } else {
-    el.classList.add('faltante');
-    el.textContent = `Faltan ${dinero(-diferencia)}`;
-  }
+  el.className = `diferencia-corte ${pesos < -0.005 || usd < -0.005 ? 'faltante' : texto || faltaContar ? 'sobrante' : 'cuadra'}`;
+  el.textContent = [texto && conMayuscula(texto), faltaContar].filter(Boolean).join('. ') || 'La caja cuadra exacto ✔';
 }
 
 async function cargarCorte() {
@@ -33,7 +46,8 @@ async function cargarCorte() {
     Corte.pendiente = pendiente;
     const p = pendiente;
     const poner = (id, texto) => { document.getElementById(id).textContent = texto; };
-    poner('corte-apertura', p.apertura_fecha ? `Caja abierta desde ${p.apertura_fecha.slice(0, 16)}` : 'Sin apertura de caja');
+    poner('corte-apertura', p.apertura_fecha ? `Caja abierta desde ${p.apertura_fecha.slice(0, 16)} · dólar a ${dinero(p.tipo_cambio)}` : 'Sin apertura de caja');
+    document.getElementById('boton-corregir-apertura').hidden = !p.apertura_fecha;
     poner('corte-num', p.num_ventas);
     poner('corte-efectivo', dinero(p.efectivo));
     poner('corte-tarjeta', dinero(p.tarjeta));
@@ -42,6 +56,8 @@ async function cargarCorte() {
     poner('corte-usd', p.usd_recibidos ? `(${p.usd_recibidos.toFixed(2)} USD)` : '');
     poner('corte-abonos', dinero(p.abonos));
     poner('corte-canceladas', p.num_canceladas ? `${p.num_canceladas} (${dinero(p.total_canceladas)})` : '0');
+    poner('corte-devoluciones', p.num_devoluciones ? `${p.num_devoluciones} (${dinero(p.total_devoluciones)})` : '0');
+    poner('corte-devoluciones-efectivo', dinero(p.devoluciones_efectivo));
     poner('corte-fondo', dinero(p.fondo_caja));
     poner('corte-efectivo-caja', dinero(p.efectivo));
     poner('corte-abonos-efectivo', dinero(p.abonos_efectivo));
@@ -79,13 +95,15 @@ async function cargarCorte() {
       .map((c) => {
         const contado = c.efectivo_esperado || c.efectivo_contado ? dinero(c.efectivo_contado) : '—';
         const diferencia = Number(c.diferencia) || 0;
+        const usd = Math.round(((Number(c.usd_contado) || 0) - (Number(c.total_usd) || 0)) * 100) / 100;
         return `<tr>
           <td>${escaparHtml(String(c.fecha).slice(0, 16))}</td>
           <td>${escaparHtml(c.usuario)}</td>
           <td class="num">${c.num_ventas}</td>
           <td class="num">${c.efectivo_esperado ? dinero(c.efectivo_esperado) : '—'}</td>
           <td class="num">${contado}</td>
-          <td class="num ${diferencia < -0.005 ? 'texto-rojo' : diferencia > 0.005 ? 'texto-verde' : ''}">${c.efectivo_esperado ? dinero(diferencia) : '—'}</td>
+          <td class="num ${diferencia < -0.005 ? 'texto-rojo' : diferencia > 0.005 ? 'texto-verde' : ''}">${c.efectivo_esperado ? dinero(diferencia) : '—'}
+            ${usd ? `<br><small class="${usd < 0 ? 'texto-rojo' : 'texto-verde'}">${enDolares(usd)}</small>` : ''}</td>
           <td><button class="boton chico" data-corte="${c.id}" title="Reimprimir corte"><svg class="icono"><use href="#i-imprimir"/></svg></button></td>
         </tr>`;
       })
@@ -126,7 +144,7 @@ async function movimientoDeCaja(tipo) {
     titulo: tipo === 'entrada' ? 'Entrada de efectivo' : 'Salida de efectivo',
     mensaje: tipo === 'entrada'
       ? 'Dinero que entra a la caja y no es una venta (por ejemplo, cambio que trajeron).'
-      : 'Dinero que sale de la caja y no es una devolución (por ejemplo, pago a un proveedor).',
+      : 'Dinero que sale de la caja y no es una devolución (por ejemplo, pago a un proveedor). Las devoluciones se hacen en Historial de ventas.',
     etiqueta: 'Concepto',
     boton: 'Continuar',
     peligro: false,
@@ -152,6 +170,14 @@ async function movimientoDeCaja(tipo) {
 }
 
 document.getElementById('corte-contado').addEventListener('input', pintarDiferencia);
+document.getElementById('corte-usd-contado').addEventListener('input', pintarDiferencia);
+document.getElementById('boton-corregir-apertura').addEventListener('click', async () => {
+  const p = Corte.pendiente;
+  if (await ventanaApertura({ cancelable: true, corregir: { fondo_caja: p.fondo_caja, tipo_cambio: p.tipo_cambio } })) {
+    aviso('Apertura de caja corregida', 'exito');
+    cargarCorte();
+  }
+});
 document.getElementById('boton-entrada-efectivo').addEventListener('click', () => movimientoDeCaja('entrada'));
 document.getElementById('boton-salida-efectivo').addEventListener('click', () => movimientoDeCaja('salida'));
 
@@ -159,7 +185,7 @@ document.getElementById('cuerpo-cortes').addEventListener('click', async (e) => 
   const boton = e.target.closest('button[data-corte]');
   if (!boton) return;
   try {
-    Impresion.imprimirCorte(await api('/api/cortes/' + boton.dataset.corte));
+    Impresion.imprimirCorte(await api('/api/cortes/' + boton.dataset.corte), { copia: true });
   } catch (err) {
     aviso(err.message, 'error');
   }
@@ -172,11 +198,18 @@ document.getElementById('boton-hacer-corte').addEventListener('click', async () 
     document.getElementById('corte-contado').focus();
     return;
   }
-  const diferencia = Number(contado) - (Corte.pendiente?.efectivo_esperado || 0);
+  const { pesos, usd } = diferenciasDelCorte();
+  const usdContado = document.getElementById('corte-usd-contado');
+  if (usd === null) {
+    aviso(`Cuenta también los dólares y escribe cuántos hay (se esperan ${enDolares(Corte.pendiente.usd_recibidos)}). Si no hay, escribe 0`, 'error');
+    usdContado.focus();
+    return;
+  }
+  const queFalta = (n, escribir) => (Math.abs(n) >= 0.005 ? ` (${n > 0 ? 'sobran' : 'faltan'} ${escribir(Math.abs(n))})` : '');
   const confirmado = await confirmar({
     titulo: 'Realizar el corte de caja',
-    mensaje: `Efectivo esperado ${dinero(Corte.pendiente?.efectivo_esperado)}, contado ${dinero(Number(contado))}`
-      + `${Math.abs(diferencia) >= 0.005 ? ` (${diferencia > 0 ? 'sobran' : 'faltan'} ${dinero(Math.abs(diferencia))})` : ''}. `
+    mensaje: `Efectivo esperado ${dinero(Corte.pendiente?.efectivo_esperado)}, contado ${dinero(Number(contado))}${queFalta(pesos, dinero)}. `
+      + `${Corte.pendiente?.usd_recibidos > 0 ? `Dólares esperados ${enDolares(Corte.pendiente.usd_recibidos)}, contados ${enDolares(usdContado.value)}${queFalta(usd, enDolares)}. ` : ''}`
       + 'Las ventas del turno quedarán cerradas. Para volver a cobrar se pedirá abrir la caja otra vez.',
     boton: 'Hacer corte e imprimir',
   });
@@ -186,18 +219,20 @@ document.getElementById('boton-hacer-corte').addEventListener('click', async () 
       method: 'POST',
       body: {
         efectivo_contado: contado,
-        usd_contado: document.getElementById('corte-usd-contado').value,
+        usd_contado: usdContado.value,
         nota: document.getElementById('corte-nota').value,
       },
     });
-    aviso(`Corte realizado. ${Math.abs(r.diferencia) < 0.005 ? 'La caja cuadra.' : `${r.diferencia > 0 ? 'Sobrante' : 'Faltante'}: ${dinero(Math.abs(r.diferencia))}`}`, 'exito');
+    const quedo = textoDiferencias(r.diferencia, r.diferencia_usd);
+    aviso(`Corte realizado. ${quedo ? conMayuscula(quedo) : 'La caja cuadra.'}`, 'exito');
     document.getElementById('corte-contado').value = '';
-    document.getElementById('corte-usd-contado').value = '';
+    usdContado.value = '';
     document.getElementById('corte-nota').value = '';
     await Impresion.imprimirCorte(r.corte);
     // La caja queda cerrada: si llega alguien se puede armar su venta y dejarla abierta; al cobrar
     // (o con "Abrir caja") se pide la apertura del siguiente turno
     App.apertura = null;
+    App.sinCorte = null;
     pintarInfoUsuario();
     if (typeof pintarVenta === 'function') pintarVenta();
     await cargarCorte();

@@ -24,8 +24,9 @@ const REPO = path.join(__dirname, '..');
 const FUENTE = path.join(REPO, 'escritorio');
 const BASE = path.resolve(process.env.FARMACIA_CONSTRUCCION || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'farmacia-construccion'));
 const SOLO_CARPETA = process.argv.includes('--carpeta');
-// Archivos que el servidor comparte con la función del celular (lo del jefe): viajan en la misma ruta relativa
-const COMPARTIDOS = ['supabase/functions/movil/supervision.mjs', 'supabase/functions/movil/ventas.mjs'];
+// Archivos que el servidor comparte con la función del celular (lo del jefe y la búsqueda de productos): viajan
+// en la misma ruta relativa
+const COMPARTIDOS = ['supervision', 'ventas', 'busqueda'].map((modulo) => `supabase/functions/movil/${modulo}.mjs`);
 
 function paso(texto) {
   console.log(`\n▶ ${texto}`);

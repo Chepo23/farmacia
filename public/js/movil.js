@@ -44,6 +44,8 @@ function dinero(n) {
   return '$' + (Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+const enDolares = (n) => `${(Number(n) || 0).toFixed(2)} USD`;
+
 function cantidadTexto(valor) {
   return String(Math.round((Number(valor) || 0) * 1000) / 1000);
 }
@@ -306,6 +308,10 @@ function existenciaEn(producto, sucursalId = M.sucursalId) {
   const e = (producto.existencias || []).find((x) => x.sucursal_id === Number(sucursalId));
   return e ? Number(e.existencia) : 0;
 }
+
+// El mismo código de 12 dígitos puede leerse con un 0 al inicio (13), según la cámara o el lector
+const sinCeroInicial = (codigo) => String(codigo || '').replace(/^0(?=\d{12}$)/, '');
+const mismoCodigo = (a, b) => Boolean(a) && sinCeroInicial(a) === sinCeroInicial(b);
 
 function recordar(producto) {
   if (producto.codigo_barras) M.porCodigo.set(producto.codigo_barras, producto);
@@ -1392,7 +1398,7 @@ function mostrarRevision(abierta) {
 $('apo-volver').addEventListener('click', () => mostrarRevision(false));
 
 function renglonApoyoPorCodigo(codigo) {
-  return M.revision ? M.revision.apoyo.renglones.find((r) => r.codigo_barras && r.codigo_barras === codigo) || null : null;
+  return M.revision ? M.revision.apoyo.renglones.find((r) => mismoCodigo(r.codigo_barras, codigo)) || null : null;
 }
 
 function contarRenglonApoyo(renglon, cantidad) {

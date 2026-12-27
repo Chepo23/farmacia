@@ -52,8 +52,10 @@ function piezasDe(producto, t = Venta) {
 }
 
 // Mayoreo con F11 en el renglón, o automático al llegar a la cantidad de mayoreo del producto
+// Un mayoreo abajo del costo no se aplica: se cobra el precio normal (el servidor hace lo mismo)
+const mayoreoConGanancia = (p) => p.precio_mayoreo != null && Number(p.precio_mayoreo) + 0.005 >= (Number(p.precio_costo) || 0);
 function aplicaMayoreo(producto, t = Venta) {
-  if (producto.comun || producto.precio_mayoreo == null) return false;
+  if (producto.comun || !mayoreoConGanancia(producto)) return false;
   if (t.carrito.some((r) => r.producto.id === producto.id && suelto(r) && r.mayoreo)) return true;
   return Number(producto.cantidad_mayoreo) > 0 && piezasDe(producto, t) >= Number(producto.cantidad_mayoreo);
 }
@@ -86,6 +88,8 @@ function precioNormalRenglon(r, t = Venta) {
 function precioRenglon(r, t = Venta) {
   return r.precioManual != null ? Number(r.precioManual) : precioNormalRenglon(r, t);
 }
+// Está en $0.00: al cobrar se pregunta (enCero: el cajero ya dijo que así se cobra)
+const sinPrecio = (r, t = Venta) => !r.coctel && !(precioRenglon(r, t) > 0);
 // Costo de lo que se cobra en un renglón (una pieza o la caja completa): no se vende abajo de él
 const costoRenglon = (r) => (r.producto.comun ? 0 : (Number(r.producto.precio_costo) || 0) * (r.caja ? Number(r.producto.piezas_caja) : 1));
 const importeRenglon = (r, t = Venta) => redondear2(precioRenglon(r, t) * r.cantidad);
@@ -147,9 +151,9 @@ function filaVenta(r, i) {
     : '';
   return `<tr data-indice="${i}" class="${i === Venta.filaSeleccionada ? 'seleccionado' : ''}${enCoctel ? ' en-coctel' : ''}">
     <td class="col-cant"><input type="number" class="cantidad" min="${r.caja ? 1 : 0.01}" step="${r.caja ? 1 : 'any'}" value="${r.cantidad}" data-indice="${i}" aria-label="${r.caja ? 'Cajas' : 'Cantidad'}">${r.caja ? `<small class="unidad-caja">caja${r.cantidad === 1 ? '' : 's'}</small>` : ''}</td>
-    <td>${escaparHtml(r.producto.descripcion)}${r.caja ? ` <span class="chip enviado">Caja c/${piezasCaja}</span>` : ''}${mayoreo ? ' <span class="chip enviado">Mayoreo</span>' : ''}${cotizado != null ? ' <span class="chip ok">Precio cotizado</span>' : ''}${pasado && !especial ? ` <span class="chip pendiente" title="Se cotizaron ${cotizadoAqui.cantidad}">Más de lo cotizado: precio normal</span>` : ''}${especial ? ' <span class="chip ok">Precio especial</span>' : ''}${r.prestamo ? ` <span class="chip pendiente" title="Ya salió del inventario cuando se prestó">Préstamo P-${r.prestamo.folio}</span>` : ''}${presentacion}</td>
+    <td>${escaparHtml(r.producto.descripcion)}${r.caja ? ` <span class="chip enviado">Caja c/${piezasCaja}</span>` : ''}${mayoreo ? ' <span class="chip enviado">Mayoreo</span>' : ''}${cotizado != null ? ' <span class="chip ok">Precio cotizado</span>' : ''}${pasado && !especial ? ` <span class="chip pendiente" title="Se cotizaron ${cotizadoAqui.cantidad}">Más de lo cotizado: precio normal</span>` : ''}${especial ? ' <span class="chip ok">Precio especial</span>' : ''}${sinPrecio(r) ? ` <span class="chip pendiente">${r.enCero ? 'No se cobra' : 'Sin precio'}</span>` : ''}${!r.prestamo && faltaExistencia(r.producto) ? ` <span class="chip pendiente" title="Si lo tienes en la mano sí se puede vender; el jefe recibe un aviso">En el sistema hay ${textoHay(r.producto)}</span>` : ''}${r.prestamo ? ` <span class="chip pendiente" title="Ya salió del inventario cuando se prestó">Préstamo P-${r.prestamo.folio}</span>` : ''}${presentacion}</td>
     <td class="num ${enCoctel ? '' : 'col-precio'}" ${enCoctel ? '' : 'title="Doble clic para cambiar el precio solo en esta venta"'}>${enCoctel ? '<small class="texto-suave">en el cóctel</small>'
-      : `${dinero(precio)}${especial ? `<small class="precio-antes">antes ${dinero(precioNormalRenglon(r))}</small>` : ''}`}</td>
+      : `${dinero(precio)}${especial && precioNormalRenglon(r) > 0 ? `<small class="precio-antes">antes ${dinero(precioNormalRenglon(r))}</small>` : ''}`}</td>
     <td class="num col-importe">${enCoctel ? '' : dinero(importeRenglon(r))}</td>
     <td><button class="boton-quitar" data-indice="${i}" title="Quitar renglón"><svg class="icono"><use href="#i-x"/></svg></button></td>
   </tr>`;
@@ -167,7 +171,10 @@ function filaCoctel(g) {
   </tr>`;
 }
 
-function pintarVenta() {
+// mostrar: que el renglón elegido (lo último que se escaneó o se cambió) quede a la vista en un ticket largo
+function pintarVenta({ mostrar = true } = {}) {
+  // Una cantidad a medio escribir se guarda antes de volver a pintar la tabla (su campo se va a quitar)
+  if (esCantidad(document.activeElement)) document.activeElement.blur();
   revisarCocteles();
   const cuerpo = document.getElementById('cuerpo-venta');
   const grupos = coctelesDe();
@@ -192,9 +199,22 @@ function pintarVenta() {
   document.getElementById('indicador-mayoreo').hidden = true; // el mayoreo se marca en cada renglón
   pintarFranjaCotizacion();
   pintarPestanas();
-  // Después del corte la caja queda cerrada: se pueden armar ventas y cobrarlas al abrirla
-  document.getElementById('franja-caja').hidden = !(App.usuario && !App.apertura);
+  // Después del corte la caja queda cerrada, y con un turno de otro día falta su corte: en los dos casos se
+  // pueden armar ventas, y al cobrar se abre la caja o se pregunta qué hacer con ese turno
+  const deOtroDia = turnoDeOtroDia();
+  document.getElementById('franja-caja').hidden = !(App.usuario && (!App.apertura || deOtroDia));
+  document.getElementById('texto-caja').textContent = deOtroDia
+    ? `La caja está abierta desde el ${textoDelDia(deOtroDia.fecha)} y no se ha hecho su corte. Puedes armar ventas; al cobrar se pregunta qué hacer.`
+    : 'La caja está cerrada (ya se hizo el corte). Puedes armar ventas y dejarlas en sus tickets; al cobrar se pide abrir la caja.';
+  document.getElementById('boton-abrir-caja').textContent = deOtroDia ? 'Resolver' : 'Abrir caja';
+  pintarSinAgregar();
+  if (mostrar) mostrarElegido(); // al final: las franjas de aviso le quitan lugar a la tabla
   guardarTickets();
+}
+
+// En una lista que no cabe completa, la recorre lo necesario para ver el renglón elegido
+function mostrarElegido(cuerpo = document.getElementById('cuerpo-venta')) {
+  cuerpo.querySelector('tr.seleccionado')?.scrollIntoView({ block: 'nearest' });
 }
 
 // ---------- Pestañas de venta (tickets) ----------
@@ -267,7 +287,8 @@ async function cerrarTicket(i) {
     });
     if (!cerrar) return;
   }
-  quitarTicket(i);
+  t.cerrado = true; // lo que se escaneó aquí y todavía no entra ya no se agrega a otra venta
+  quitarTicket(Tickets.lista.indexOf(t));
   entradaCodigo.focus();
 }
 
@@ -320,6 +341,39 @@ function guardarTickets() {
   } catch { /* sin almacenamiento: las ventas abiertas solo duran mientras el programa esté abierto */ }
 }
 
+// Pone en esas ventas los datos de hoy de cada producto (precio y existencia). Lo que ya no está en el
+// catálogo se quita; regresa sus nombres.
+async function ponerAlDia(tickets) {
+  const ids = [...new Set(tickets.flatMap((t) => t.carrito.filter((r) => !r.producto.comun)
+    .flatMap((r) => [Number(r.producto.id), ...(r.coctel && r.coctel.id ? [Number(r.coctel.id)] : [])])))];
+  const quitados = [];
+  if (!ids.length) return quitados;
+  const frescos = new Map((await api(`/api/productos?ids=${ids.join(',')}`)).map((p) => [p.id, p]));
+  for (const t of tickets) {
+    t.carrito = t.carrito.filter((r) => {
+      if (r.producto.comun) return true;
+      const fresco = frescos.get(Number(r.producto.id));
+      if (!fresco) quitados.push(r.producto.descripcion);
+      else r.producto = fresco;
+      return Boolean(fresco);
+    });
+    for (const r of t.carrito) {
+      // Si ya no se vende por caja, o el cóctel ya no existe, el renglón vuelve a suelto
+      if (r.caja && !vendeCaja(r.producto)) {
+        delete r.caja;
+        delete r.precioManual;
+      }
+      if (r.precioManual != null && costoRenglon(r) > 0 && Number(r.precioManual) + 0.005 < costoRenglon(r)) delete r.precioManual;
+      if (r.coctel && r.coctel.id) { // cóctel de antes (producto del catálogo); el armado en la caja trae su precio
+        const coctel = frescos.get(Number(r.coctel.id));
+        if (coctel && coctel.es_coctel) Object.assign(r.coctel, { descripcion: coctel.descripcion, precio: Number(coctel.precio_venta) });
+        else delete r.coctel;
+      }
+    }
+  }
+  return quitados;
+}
+
 // Al entrar: recupera las ventas que se dejaron sin cobrar, con los precios y existencias de hoy
 async function restaurarTickets() {
   let guardado = null;
@@ -343,37 +397,10 @@ async function restaurarTickets() {
     pintarVenta();
     return;
   }
-  // Datos de hoy de cada producto (precio y existencia); los que ya no se venden se quitan
-  const ids = [...new Set(recuperados.flatMap((t) => t.carrito.filter((r) => !r.producto.comun)
-    .flatMap((r) => [Number(r.producto.id), ...(r.coctel && r.coctel.id ? [Number(r.coctel.id)] : [])])))];
-  const quitados = [];
-  if (ids.length) {
-    try {
-      const frescos = new Map((await api(`/api/productos?ids=${ids.join(',')}`)).map((p) => [p.id, p]));
-      for (const t of recuperados) {
-        t.carrito = t.carrito.filter((r) => {
-          if (r.producto.comun) return true;
-          const fresco = frescos.get(Number(r.producto.id));
-          if (!fresco) quitados.push(r.producto.descripcion);
-          else r.producto = fresco;
-          return Boolean(fresco);
-        });
-        for (const r of t.carrito) {
-          // Si ya no se vende por caja, o el cóctel ya no existe, el renglón vuelve a suelto
-          if (r.caja && !vendeCaja(r.producto)) {
-            delete r.caja;
-            delete r.precioManual;
-          }
-          if (r.precioManual != null && costoRenglon(r) > 0 && Number(r.precioManual) + 0.005 < costoRenglon(r)) delete r.precioManual;
-          if (r.coctel && r.coctel.id) { // cóctel de antes (producto del catálogo); el armado en la caja trae su precio
-            const coctel = frescos.get(Number(r.coctel.id));
-            if (coctel && coctel.es_coctel) Object.assign(r.coctel, { descripcion: coctel.descripcion, precio: Number(coctel.precio_venta) });
-            else delete r.coctel;
-          }
-        }
-      }
-    } catch { /* sin conexión: se usan los datos guardados; el servidor revisa todo al cobrar */ }
-  }
+  let quitados = [];
+  try {
+    quitados = await ponerAlDia(recuperados);
+  } catch { /* sin conexión: se usan los datos guardados; el servidor revisa todo al cobrar */ }
   for (const t of recuperados) {
     for (const r of t.carrito) {
       const n = Number(String(r.producto.id).replace('comun-', ''));
@@ -432,46 +459,61 @@ function fechaDiaCorta(iso) {
   return Number.isNaN(fecha.getTime()) ? '' : fecha.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 }
 
-// ¿Alcanza la existencia si el renglón queda con esa cantidad? Cuenta también los otros renglones del
-// mismo producto (suelto, en caja o en un cóctel): el inventario va en piezas.
-function alcanza(renglon, cantidad, caja = Boolean(renglon.caja)) {
-  const producto = renglon.producto;
-  // Lo de un préstamo ya salió del inventario: solo se cobra lo que falta
-  if (renglon.prestamo) {
-    if (cantidad > Number(renglon.prestamo.pendiente) + 1e-9) {
-      aviso(`Del préstamo P-${renglon.prestamo.folio} solo faltan ${renglon.prestamo.pendiente} de "${producto.descripcion}"`, 'error');
-      return false;
-    }
-    return true;
-  }
-  const existencia = existenciaLocal(producto);
-  const otros = Venta.carrito.reduce((s, r) => (r !== renglon && !r.prestamo && r.producto.id === producto.id ? s + piezasRenglon(r) : s), 0);
-  const piezas = otros + (caja ? cantidad * Number(producto.piezas_caja) : cantidad);
-  if (piezas > existencia + 1e-9) {
-    aviso(`No hay suficiente existencia de "${producto.descripcion}" (hay ${existencia}${vendeCaja(producto) ? ' piezas' : ''})`, 'error');
-    return false;
-  }
-  return true;
+// Por qué no se puede dejar el renglón con esa cantidad ('' si sí se puede): de un préstamo solo se cobra lo
+// que falta. Lo demás se vende aunque el sistema diga que no hay (si el producto está en la mano, el que está
+// mal es el sistema): se avisa al cajero y le queda avisado al jefe.
+function motivoNoAlcanza(renglon, cantidad) {
+  return renglon.prestamo && cantidad > Number(renglon.prestamo.pendiente) + 1e-9
+    ? `Del préstamo P-${renglon.prestamo.folio} solo faltan ${renglon.prestamo.pendiente} de "${renglon.producto.descripcion}"`
+    : '';
 }
 
-function agregarProducto(producto, cantidad) {
+function alcanza(renglon, cantidad) {
+  const motivo = motivoNoAlcanza(renglon, cantidad);
+  if (motivo) aviso(motivo, 'error');
+  return !motivo;
+}
+
+// En la venta va más de lo que hay en el sistema. Cuenta todos los renglones del producto (suelto, en caja o en
+// un cóctel): el inventario va en piezas.
+function faltaExistencia(producto, t = Venta) {
+  const piezas = t.carrito.reduce((s, r) => (!r.prestamo && r.producto.id === producto.id ? s + piezasRenglon(r) : s), 0);
+  return piezas > existenciaLocal(producto) + 1e-9;
+}
+const textoHay = (producto) => `${existenciaLocal(producto)}${vendeCaja(producto) ? ' piezas' : ''}`;
+
+function avisarExistencia(producto) {
+  if (!faltaExistencia(producto)) return;
+  aviso(`En el sistema hay ${textoHay(producto)} de "${producto.descripcion}". Si lo tienes en la mano sí se puede vender; el jefe recibe un aviso.`, 'error', 6000);
+}
+
+// Pone un producto en la venta. Regresa por qué no se pudo ('' si se agregó).
+function ponerEnVenta(producto, cantidad) {
   // Un cóctel no se agrega como producto: se arma con el botón Cóctel (F10)
   if (producto.es_coctel) {
     if (hayModalAbierto()) cerrarModal();
     abrirCoctel();
-    return true;
+    return '';
   }
   // Se suma al renglón suelto del mismo producto (no a una caja ni a un cóctel)
   const existente = Venta.carrito.find((r) => r.producto.id === producto.id && suelto(r));
   const renglon = existente || { producto, cantidad: 0 };
   renglon.producto = producto; // datos frescos (precio y existencia)
   const cantidadFinal = Math.round((renglon.cantidad + cantidad) * 1000) / 1000;
-  if (!alcanza(renglon, cantidadFinal)) return false;
+  const motivo = motivoNoAlcanza(renglon, cantidadFinal);
+  if (motivo) return motivo;
   renglon.cantidad = cantidadFinal;
   if (!existente) Venta.carrito.push(renglon);
   Venta.filaSeleccionada = Venta.carrito.indexOf(renglon);
   pintarVenta();
-  return true;
+  avisarExistencia(producto);
+  return '';
+}
+
+function agregarProducto(producto, cantidad) {
+  const motivo = ponerEnVenta(producto, cantidad);
+  if (motivo) aviso(motivo, 'error');
+  return !motivo;
 }
 
 // ---------- Artículo común (Ins): algo que no está en el catálogo ----------
@@ -493,7 +535,7 @@ function abrirArticuloComun() {
   `);
   function agregar() {
     const nombre = modal.querySelector('#com-nombre').value.trim();
-    const cantidad = Number(modal.querySelector('#com-cantidad').value);
+    const cantidad = Math.round(Number(modal.querySelector('#com-cantidad').value) * 1000) / 1000;
     const precio = Number(modal.querySelector('#com-precio').value);
     const errorEl = modal.querySelector('#com-error');
     errorEl.hidden = true;
@@ -533,6 +575,10 @@ function alternarMayoreo() {
     aviso(`"${r.producto.descripcion}" no tiene precio de mayoreo`, 'error');
     return;
   }
+  if (!mayoreoConGanancia(r.producto)) {
+    aviso(`"${r.producto.descripcion}": su mayoreo (${dinero(r.producto.precio_mayoreo)}) está abajo del costo (${dinero(r.producto.precio_costo)}), se cobra el precio normal`, 'error', 6000);
+    return;
+  }
   if (r.mayoreo) delete r.mayoreo;
   else r.mayoreo = true;
   delete r.precioManual; // el mayoreo reemplaza un precio cambiado a mano
@@ -546,7 +592,7 @@ function alternarMayoreo() {
 // ---------- Cambiar el precio solo en esta venta (doble clic en el precio, como en Eleventa) ----------
 // Lo puede hacer cualquiera, nunca abajo del costo. El precio del producto no cambia; queda en el
 // registro de cambios para el jefe.
-function abrirPrecioRenglon(i) {
+function abrirPrecioRenglon(i, alAplicar = null) {
   const r = Venta.carrito[i];
   if (!r || r.coctel) return;
   const comun = Boolean(r.producto.comun);
@@ -556,15 +602,15 @@ function abrirPrecioRenglon(i) {
   const modal = abrirModal(`
     <h3>Precio en esta venta</h3>
     <p><b>${escaparHtml(r.producto.descripcion)}</b><br>
-      ${comun ? 'Artículo común' : `Precio normal de ${unidad}: <b>${dinero(normal)}</b>${costo > 0 ? ` · costo: ${dinero(costo)}` : ''}`}</p>
+      ${comun ? 'Artículo común' : `${normal > 0 ? `Precio normal de ${unidad}: <b>${dinero(normal)}</b>` : 'No tiene precio en el catálogo'}${costo > 0 ? ` · costo: ${dinero(costo)}` : ''}`}</p>
     <div class="fila">
       <label>Precio nuevo ($) <input type="number" id="pr-precio" step="0.01" min="0" value="${precioRenglon(r).toFixed(2)}"></label>
-      ${comun ? '' : '<label>o descuento (%) <input type="number" id="pr-descuento" step="1" min="0" max="100" placeholder="0"></label>'}
+      ${comun || !(normal > 0) ? '' : '<label>o descuento (%) <input type="number" id="pr-descuento" step="1" min="0" max="100" placeholder="0"></label>'}
     </div>
     <p class="texto-suave">Solo cambia en esta venta; el precio del producto sigue igual.${costo > 0 ? ' No se puede dejar abajo del costo.' : ''}</p>
     <div id="pr-error" class="mensaje-error" hidden></div>
     <div class="pie">
-      ${r.precioManual != null ? '<button class="boton" id="pr-normal">Precio normal</button>' : ''}
+      ${r.precioManual != null && normal > 0 ? '<button class="boton" id="pr-normal">Precio normal</button>' : ''}
       ${costo > 0 ? `<button class="boton" id="pr-costo">A costo (${dinero(costo)})</button>` : ''}
       <button class="boton" id="pr-cancelar">Cancelar (Esc)</button>
       <button class="boton exito" id="pr-aceptar">Aplicar (Enter)</button>
@@ -598,7 +644,8 @@ function abrirPrecioRenglon(i) {
     Venta.filaSeleccionada = i;
     cerrarModal();
     pintarVenta();
-    if (!comun && r.precioManual != null) aviso(`${r.producto.descripcion}: ${dinero(nuevo)} en esta venta (normal ${dinero(normal)})`);
+    if (!comun && r.precioManual != null) aviso(`${r.producto.descripcion}: ${dinero(nuevo)} en esta venta${normal > 0 ? ` (normal ${dinero(normal)})` : ''}`);
+    if (alAplicar) alAplicar();
   }
   modal.querySelector('#pr-aceptar').addEventListener('click', () => aplicar(Number(entrada.value)));
   modal.querySelector('#pr-cancelar').addEventListener('click', cerrarModal);
@@ -627,7 +674,6 @@ function alternarCaja(i) {
   if (!renglon || renglon.coctel || !vendeCaja(renglon.producto)) return;
   const caja = !renglon.caja;
   const cantidad = caja ? Math.max(1, Math.round(renglon.cantidad)) : renglon.cantidad;
-  if (!alcanza(renglon, cantidad, caja)) return;
   if (caja) renglon.caja = true;
   else delete renglon.caja;
   delete renglon.precioManual;
@@ -640,6 +686,7 @@ function alternarCaja(i) {
   }
   Venta.filaSeleccionada = Venta.carrito.indexOf(igual || renglon);
   pintarVenta();
+  avisarExistencia(renglon.producto);
   entradaCodigo.focus();
 }
 
@@ -662,6 +709,94 @@ async function productosDeSiempre() {
   return { productos: encontrados.filter(Boolean), faltan: COCTEL_DE_SIEMPRE.filter((d, i) => !encontrados[i]) };
 }
 
+// El mismo código de 12 dígitos puede leerse con un 0 al inicio (13), según cómo esté puesto el lector
+const sinCeroInicial = (codigo) => String(codigo || '').replace(/^0(?=\d{12}$)/, '');
+
+// Buscar mientras se escribe (F3 y el cóctel). Con internet lento la lista llega cuando ya se escribió otra
+// cosa: solo vale la del texto que está escrito, y el Enter espera a la suya. Así nunca se agrega el
+// producto de una búsqueda anterior.
+let lugarRaton = ''; // dónde está el ratón (para saber si de verdad se movió)
+document.addEventListener('mousemove', (e) => { lugarRaton = `${e.clientX},${e.clientY}`; });
+
+function buscadorProductos(entrada, cuerpo, { alCambiar, filtro = () => true, conVacio = false }) {
+  const b = { resultados: [], seleccion: 0 };
+  const escrito = () => entrada.value.trim();
+  let texto = ''; // al que corresponden los resultados
+  let pedido = null; // { texto, promesa, lista }: la última búsqueda
+  let temporizador = null;
+  let esperando = false;
+
+  function poner(resultados, deTexto) {
+    b.resultados = resultados;
+    b.seleccion = 0;
+    texto = deTexto;
+    alCambiar();
+  }
+
+  function buscar() {
+    clearTimeout(temporizador);
+    const q = escrito();
+    if (pedido && pedido.texto === q) {
+      if (pedido.lista && texto !== q) poner(pedido.lista, q); // llegó cuando se había escrito otra cosa
+      return pedido.promesa;
+    }
+    const este = { texto: q, lista: null };
+    este.promesa = api('/api/productos/buscar?q=' + encodeURIComponent(q)).then((lista) => {
+      este.lista = lista.filter(filtro);
+      if (escrito() === q) poner(este.lista, q);
+    }, (err) => {
+      aviso(err.message, 'error');
+      if (pedido === este) pedido = null;
+      if (escrito() === q) poner([], null); // con el siguiente Enter se vuelve a buscar
+    });
+    pedido = este;
+    return este.promesa;
+  }
+
+  // El producto que se elige con Enter. Si la lista de lo que se escribió todavía no se veía, solo se elige
+  // solo cuando no hay duda (el código exacto o un único resultado); si no, primero se enseña la lista.
+  b.elegir = async () => {
+    const q = escrito();
+    if (texto === q) return b.resultados[b.seleccion] || null;
+    if (esperando) return null;
+    esperando = true;
+    cuerpo.innerHTML = '<tr><td colspan="4" class="vacio">Buscando…</td></tr>';
+    await buscar();
+    esperando = false;
+    if (!entrada.isConnected || escrito() !== q || texto !== q) return null;
+    return b.resultados.find((p) => p.codigo_barras && sinCeroInicial(p.codigo_barras) === sinCeroInicial(q))
+      || (b.resultados.length === 1 ? b.resultados[0] : null);
+  };
+  b.mover = (cuanto) => {
+    b.seleccion = Math.max(0, Math.min(b.seleccion + cuanto, b.resultados.length - 1));
+    alCambiar();
+    mostrarElegido(cuerpo);
+  };
+  b.vaciar = () => {
+    clearTimeout(temporizador);
+    entrada.value = '';
+    pedido = null;
+    poner([], '');
+  };
+
+  entrada.addEventListener('input', () => {
+    clearTimeout(temporizador);
+    if (!escrito() && !conVacio) b.vaciar();
+    else temporizador = setTimeout(buscar, 200);
+  });
+  // El renglón al que se lleva el ratón queda como el elegido (Enter agrega ese), sin volver a pintar la
+  // lista. Si el ratón está quieto y la lista apareció debajo de él, no cuenta.
+  cuerpo.addEventListener('mousemove', (e) => {
+    if (lugarRaton === '' || lugarRaton === `${e.clientX},${e.clientY}`) return;
+    const fila = e.target.closest('tr[data-indice]');
+    if (!fila || Number(fila.dataset.indice) === b.seleccion) return;
+    b.seleccion = Number(fila.dataset.indice);
+    cuerpo.querySelectorAll('tr.seleccionado').forEach((tr) => tr.classList.remove('seleccionado'));
+    fila.classList.add('seleccionado');
+  });
+  return b;
+}
+
 async function abrirCoctel() {
   if (hayModalAbierto()) return;
   let deSiempre = { productos: [], faltan: [] };
@@ -673,8 +808,6 @@ async function abrirCoctel() {
   if (hayModalAbierto()) return;
   let lleva = [...deSiempre.productos]; // lo que lleva el cóctel (una pieza de cada uno)
   let precio = COCTEL_PRECIO_INICIAL;
-  let resultados = [];
-  let seleccion = 0;
 
   const modal = abrirModal(`
     <h3>Cóctel</h3>
@@ -711,6 +844,7 @@ async function abrirCoctel() {
   const cajaResultados = modal.querySelector('#coctel-resultados-caja');
   const cuerpoResultados = modal.querySelector('#coctel-resultados');
   const errorEl = modal.querySelector('#coctel-error');
+  const buscador = buscadorProductos(entrada, cuerpoResultados, { alCambiar: pintarResultados, filtro: (p) => !p.es_coctel });
 
   const esDeSiempre = () => deSiempre.productos.length > 0 && deSiempre.productos.every((p) => lleva.some((x) => x.id === p.id));
 
@@ -732,9 +866,9 @@ async function abrirCoctel() {
 
   function pintarResultados() {
     cajaResultados.hidden = !entrada.value.trim();
-    cuerpoResultados.innerHTML = resultados.map((p, i) => {
+    cuerpoResultados.innerHTML = buscador.resultados.map((p, i) => {
       const existencia = existenciaLocal(p);
-      return `<tr data-indice="${i}" class="${i === seleccion ? 'seleccionado' : ''}">
+      return `<tr data-indice="${i}" class="${i === buscador.seleccion ? 'seleccionado' : ''}">
         <td>${escaparHtml(p.descripcion)}${p.codigo_barras ? `<br><small>${escaparHtml(p.codigo_barras)}</small>` : ''}</td>
         <td class="num">${dinero(p.precio_venta)}</td>
         <td class="num ${p.usa_inventario && existencia <= 0 ? 'texto-rojo' : ''}">${p.usa_inventario ? existencia : '—'}</td>
@@ -746,9 +880,7 @@ async function abrirCoctel() {
     if (!p) return;
     errorEl.hidden = true;
     if (!lleva.some((x) => x.id === p.id)) lleva.push(p);
-    entrada.value = '';
-    resultados = [];
-    pintarResultados();
+    buscador.vaciar();
     pintar();
     entrada.focus();
   }
@@ -760,13 +892,12 @@ async function abrirCoctel() {
       errorEl.hidden = false;
       return;
     }
-    // Una pieza de cada uno; si falta existencia de algo, no se agrega nada
-    const sinExistencia = lleva.filter((p) => {
-      const otros = Venta.carrito.reduce((s, r) => (!r.prestamo && r.producto.id === p.id ? s + piezasRenglon(r) : s), 0);
-      return otros + 1 > existenciaLocal(p) + 1e-9;
-    });
-    if (sinExistencia.length) {
-      errorEl.textContent = `No hay existencia de: ${sinExistencia.map((p) => p.descripcion).join(', ')}`;
+    // Una pieza de cada uno, y nunca abajo de lo que cuestan
+    const costo = redondear2(lleva.reduce((s, p) => s + (Number(p.precio_costo) || 0), 0));
+    if (precio + 0.005 < costo) {
+      const alcanzan = COCTEL_PRECIOS.filter((p) => p + 0.005 >= costo);
+      errorEl.textContent = `Lo que lleva cuesta ${dinero(costo)}: no se puede vender en ${dinero(precio)}. `
+        + (alcanzan.length ? `Elige ${alcanzan.map(dinero).join(' o ')}` : 'Véndelo por separado, sin cóctel');
       errorEl.hidden = false;
       return;
     }
@@ -777,45 +908,26 @@ async function abrirCoctel() {
     Venta.filaSeleccionada = Venta.carrito.length - 1;
     cerrarModal();
     pintarVenta();
-    aviso(`Cóctel agregado: ${dinero(precio)}`, 'exito');
+    const faltan = lleva.filter((p) => faltaExistencia(p));
+    if (faltan.length) aviso(`Cóctel agregado. En el sistema no alcanza: ${faltan.map((p) => p.descripcion).join(', ')}. Si lo tienes en la mano sí se puede vender; el jefe recibe un aviso.`, 'error', 6000);
+    else aviso(`Cóctel agregado: ${dinero(precio)}`, 'exito');
     entradaCodigo.focus();
   }
 
-  let temporizador = null;
-  entrada.addEventListener('input', () => {
-    clearTimeout(temporizador);
-    if (!entrada.value.trim()) {
-      resultados = [];
-      pintarResultados();
-      return;
-    }
-    temporizador = setTimeout(async () => {
-      try {
-        resultados = (await api('/api/productos/buscar?q=' + encodeURIComponent(entrada.value))).filter((p) => !p.es_coctel);
-      } catch (err) {
-        aviso(err.message, 'error');
-        resultados = [];
-      }
-      seleccion = 0;
-      pintarResultados();
-    }, 200);
-  });
   entrada.addEventListener('keydown', (e) => {
     if (!entrada.value.trim()) return; // sin búsqueda, Enter agrega el cóctel al ticket
-    if (e.key === 'ArrowDown') { e.preventDefault(); seleccion = Math.min(seleccion + 1, resultados.length - 1); pintarResultados(); }
-    if (e.key === 'ArrowUp') { e.preventDefault(); seleccion = Math.max(seleccion - 1, 0); pintarResultados(); }
-    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); agregarALista(resultados[seleccion]); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); buscador.mover(1); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); buscador.mover(-1); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      cajaResultados.hidden = false;
+      buscador.elegir().then(agregarALista);
+    }
   });
   cuerpoResultados.addEventListener('click', (e) => {
     const fila = e.target.closest('tr[data-indice]');
-    if (fila) agregarALista(resultados[Number(fila.dataset.indice)]);
-  });
-  cuerpoResultados.addEventListener('mouseover', (e) => {
-    const fila = e.target.closest('tr[data-indice]');
-    if (!fila || Number(fila.dataset.indice) === seleccion) return;
-    seleccion = Number(fila.dataset.indice);
-    cuerpoResultados.querySelectorAll('tr.seleccionado').forEach((tr) => tr.classList.remove('seleccionado'));
-    fila.classList.add('seleccionado');
+    if (fila) agregarALista(buscador.resultados[Number(fila.dataset.indice)]);
   });
   // La inyección de siempre: un clic la pone (o la quita si ya está)
   modal.querySelector('#coctel-siempre').addEventListener('click', () => {
@@ -856,6 +968,11 @@ function quitarCoctel(grupo) {
 
 // ---------- Captura con escáner / teclado ----------
 const entradaCodigo = document.getElementById('entrada-codigo');
+const TEXTO_CAPTURA = entradaCodigo.placeholder;
+const CANTIDAD_MAXIMA = 10000; // más que eso en un renglón es un código escaneado en la cantidad
+const ventaActiva = () => document.getElementById('seccion-venta').classList.contains('activa');
+const esCampo = (el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
+const esCantidad = (el) => el instanceof HTMLInputElement && el.classList.contains('cantidad') && Boolean(el.closest('#cuerpo-venta'));
 
 // "3*7501234567890" agrega 3 piezas de golpe
 function leerCaptura(texto) {
@@ -864,41 +981,273 @@ function leerCaptura(texto) {
   return { cantidad: Number(partes[1].replace(',', '.')), codigo: partes[2].trim() };
 }
 
-entradaCodigo.addEventListener('keydown', async (e) => {
-  if (e.key !== 'Enter') return;
-  e.preventDefault();
-  const texto = entradaCodigo.value.trim();
-  if (!texto) return;
+// Con internet lento, buscar un código en la central tarda más de lo que se tarda en escanear el siguiente.
+// El campo se vacía en cuanto llega el Enter (así dos códigos nunca se juntan) y lo escaneado se forma
+// aquí: se agrega en el mismo orden y en el ticket donde se escaneó, aunque ya se esté viendo otro.
+const Capturas = {
+  cola: [], // { texto, codigo, cantidad, ticket, busqueda } o { hacer }: lo que se pidió después de escanear
+  trabajando: false,
+  sinAgregar: [], // lo que no se pudo agregar y el cajero todavía no ve: { codigo, motivo, ticket }
+  fallos: 0,
+};
+
+function capturar(texto, { alAgregar = null } = {}) {
   const { cantidad, codigo } = leerCaptura(texto);
   if (!(cantidad > 0) || !codigo) {
     aviso('Escribe la cantidad, un asterisco y el código. Ej. 3*7501234567890', 'error');
+    return false;
+  }
+  Capturas.cola.push({
+    texto,
+    codigo,
+    cantidad,
+    ticket: Venta,
+    alAgregar,
+    busqueda: api('/api/productos/codigo/' + encodeURIComponent(codigo)).then((producto) => ({ producto }), (error) => ({ error })),
+  });
+  setTimeout(pintarBuscando, 250); // si tarda, se ve que lo está buscando (y no se vuelve a escanear)
+  atenderCapturas();
+  return true;
+}
+
+async function atenderCapturas() {
+  if (Capturas.trabajando) return;
+  Capturas.trabajando = true;
+  let bien = true; // ¿se agregó lo último que se escaneó?
+  while (Capturas.cola.length) {
+    const c = Capturas.cola[0];
+    const respuesta = c.hacer ? null : await c.busqueda;
+    Capturas.cola.shift();
+    try {
+      if (c.hacer) c.hacer(bien);
+      else bien = aplicarCaptura(c, respuesta);
+    } catch (error) {
+      console.error(error); // un error con un producto no deja a la caja sin poder escanear los demás
+    }
+    if (entradaCodigo.placeholder !== TEXTO_CAPTURA) pintarBuscando();
+  }
+  Capturas.trabajando = false;
+}
+
+// Agrega a su ticket lo que contestó la búsqueda de un código. Regresa si se pudo.
+function aplicarCaptura(c, { producto, error }) {
+  let ticket = c.ticket;
+  if (!Tickets.lista.includes(ticket)) {
+    if (ticket.cerrado) return true;
+    ticket = Venta; // ese ticket ya se cobró (o se recuperaron las ventas de la vez pasada): va al que se ve
+  }
+  let motivo;
+  if (error) motivo = error.status === 404 ? `No se encontró el código "${c.codigo}"` : error.message;
+  else motivo = enTicket(ticket, () => sinPerderCantidad(() => {
+    const seleccionada = Venta.filaSeleccionada;
+    const problema = ponerEnVenta(producto, c.cantidad);
+    if (c.otraSeleccion && Venta.filaSeleccionada !== seleccionada) {
+      Venta.filaSeleccionada = seleccionada; // mientras tanto el cajero eligió otro renglón: sigue ese
+      pintarVenta();
+    }
+    return problema;
+  }));
+  if (!motivo) {
+    if (c.alAgregar) c.alAgregar(producto);
+    return true;
+  }
+  Capturas.fallos += 1;
+  aviso(motivo, 'error');
+  const nadaMas = ticket === Venta && ventaActiva() && !hayModalAbierto()
+    && entradaCodigo.value === '' && !esCantidad(document.activeElement) && !Capturas.cola.some((x) => x.codigo);
+  if (nadaMas) {
+    entradaCodigo.value = c.texto; // queda marcado: se corrige a mano, o lo siguiente que se escanee lo reemplaza
+    entradaCodigo.select();
+  } else {
+    Capturas.sinAgregar.push({ codigo: c.codigo, motivo, ticket }); // ya se está en otra cosa: el aviso se queda
+    pintarSinAgregar();
+    mostrarElegido();
+  }
+  return false;
+}
+
+// Hace algo en otra de las ventas abiertas sin cambiar la pestaña que se está viendo
+function enTicket(ticket, hacer) {
+  if (ticket === Venta) return hacer();
+  const visible = Venta;
+  Venta = ticket;
+  try {
+    return hacer();
+  } finally {
+    Venta = visible;
+    pintarVenta();
+  }
+}
+
+// Si se está escribiendo la cantidad de un renglón justo cuando entra lo escaneado, lo escrito no se pierde
+function sinPerderCantidad(hacer) {
+  const campo = document.activeElement;
+  const renglon = esCantidad(campo) ? Venta.carrito[Number(campo.dataset.indice)] : null;
+  if (!renglon) return hacer();
+  const escrito = campo.value;
+  campo.value = campo.defaultValue; // todavía no termina de escribirla: al volver a pintar no cuenta como cambio
+  const resultado = hacer();
+  const nuevo = document.querySelector(`#cuerpo-venta input.cantidad[data-indice="${Venta.carrito.indexOf(renglon)}"]`);
+  if (nuevo) {
+    nuevo.focus();
+    nuevo.value = escrito;
+  }
+  return resultado;
+}
+
+// Lo que se hace con el renglón seleccionado (+, −, F11, Supr) espera a que entre lo que se escaneó antes:
+// el cajero lo pide para ese producto. Si no se pudo agregar, no se le hace a otro.
+function trasCapturas(hacer) {
+  if (Capturas.cola.some((c) => c.hacer || (c.ticket === Venta && !c.otraSeleccion))) {
+    Capturas.cola.push({ hacer: (bien) => { if (bien) hacer(); } });
+  } else hacer();
+}
+
+// Espera a que entre todo lo escaneado (para cobrar o cancelar la venta completa)
+function capturasListas() {
+  return Capturas.trabajando ? new Promise((listo) => { Capturas.cola.push({ hacer: listo }); }) : Promise.resolve();
+}
+
+function pintarBuscando() {
+  const faltan = Capturas.cola.filter((c) => c.codigo);
+  if (faltan.length === 0) entradaCodigo.placeholder = TEXTO_CAPTURA;
+  else entradaCodigo.placeholder = faltan.length === 1 ? `Buscando ${faltan[0].codigo}…` : `Buscando ${faltan.length} códigos…`;
+}
+
+// Lo que no se pudo agregar mientras se escaneaba lo demás se queda a la vista hasta que el cajero lo ve
+function pintarSinAgregar() {
+  Capturas.sinAgregar = Capturas.sinAgregar.filter((c) => Tickets.lista.includes(c.ticket));
+  document.getElementById('franja-capturas').hidden = Capturas.sinAgregar.length === 0;
+  document.getElementById('texto-capturas').textContent = Capturas.sinAgregar.length
+    ? `No se agregó a la venta: ${Capturas.sinAgregar.map((c) => `${c.codigo} — ${c.motivo}`).join(' · ')}` : '';
+}
+document.getElementById('boton-capturas-visto').addEventListener('click', () => {
+  Capturas.sinAgregar = [];
+  pintarSinAgregar();
+});
+
+entradaCodigo.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const texto = entradaCodigo.value.trim();
+  if (texto && capturar(texto)) entradaCodigo.value = '';
+});
+
+// ---------- El lector de códigos escribe donde esté el cursor ----------
+// Escribe como un teclado, pero mucho más rápido que una persona, y termina con Enter. Si el cursor está en
+// un campo de dinero o de piezas (en cualquier pantalla), el código no se debe quedar ahí como si fuera un
+// pago, un fondo, un precio o una cantidad.
+let rafaga = null; // { texto, desde, ultima, pausa (la más larga), campo, valor (lo que tenía ese campo) }
+
+const esDelLector = (r, ahora) => {
+  const letras = r.texto.length;
+  if (ahora - r.ultima > 150) return false;
+  return (letras >= 4 && r.pausa <= 35) || (letras >= 8 && (r.ultima - r.desde) / (letras - 1) <= 70);
+};
+
+window.addEventListener('keydown', (e) => {
+  if (!e.key || e.key === 'Shift') return; // las mayúsculas de un código (y lo que el navegador llena solo)
+  if (e.key === 'Enter' && rafaga && !e.repeat) {
+    const leido = rafaga;
+    rafaga = null;
+    if (esDelLector(leido, e.timeStamp) && atenderEscaneo(leido, e.target)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
     return;
   }
-
-  try {
-    const producto = await api('/api/productos/codigo/' + encodeURIComponent(codigo));
-    if (agregarProducto(producto, cantidad)) entradaCodigo.value = '';
-    else entradaCodigo.select();
-  } catch (err) {
-    aviso(err.status === 404 ? `No se encontró el código "${codigo}"` : err.message, 'error');
-    entradaCodigo.select();
+  if (e.key.length !== 1 || e.repeat || e.ctrlKey || e.altKey || e.metaKey) {
+    rafaga = null;
+    return;
   }
+  if (!rafaga && ['+', '-', ' '].includes(e.key)) return; // son teclas de la venta: ningún código empieza así
+  const pausa = rafaga ? e.timeStamp - rafaga.ultima : 0;
+  if (!rafaga || pausa > 100) rafaga = { texto: '', desde: e.timeStamp, pausa: 0, campo: e.target, valor: e.target.value };
+  else rafaga.pausa = Math.max(rafaga.pausa, pausa);
+  rafaga.texto += e.key;
+  rafaga.ultima = e.timeStamp;
+}, true);
+
+// Regresa true si el código ya se atendió (entonces el Enter del lector no se usa para nada más)
+function atenderEscaneo(leido, destino) {
+  const ventana = !dialogoAbierto() && hayModalAbierto() ? document.getElementById('contenido-modal') : null;
+  if (ventana && ventana.alEscanear) return ventana.alEscanear(leido);
+  if (destino instanceof HTMLInputElement && destino.type === 'number' && !esCantidad(destino)) {
+    destino.value = destino === leido.campo ? leido.valor : destino.defaultValue;
+    destino.dispatchEvent(new Event('input', { bubbles: true })); // lo que se calcula con ese campo
+    destino.select();
+    aviso(`Se escaneó un código (${leido.texto}) en este campo: se quedó como estaba`, 'error', 5000);
+    return true;
+  }
+  if (dialogoAbierto() && !esCampo(destino)) { // una pregunta no se contesta con el Enter del lector
+    aviso('Primero contesta la pregunta; después vuelve a escanear', 'error', 5000);
+    return true;
+  }
+  if (!ventaActiva() || hayModalAbierto()) return false;
+  if (esCantidad(destino)) {
+    destino.value = leido.valor; // la cantidad que había, o la que se alcanzó a escribir (se guarda al salir)
+    entradaCodigo.focus();
+    capturar(leido.texto);
+    return true;
+  }
+  // Una ventana se cerró a la mitad del código: en el campo solo cayó el final
+  if (destino === entradaCodigo && leido.campo !== entradaCodigo && !entradaCodigo.value.endsWith(leido.texto)) {
+    entradaCodigo.value = leido.texto;
+  }
+  return false;
+}
+
+// Con el cursor fuera de los campos (se tocó un renglón, el total, un botón o un espacio vacío), lo que se
+// escribe o se escanea cae en la caja del código: el cursor se pasa ahí antes de que se escriba la letra.
+document.addEventListener('keydown', (e) => {
+  if (e.key?.length !== 1 || [' ', '+', '-'].includes(e.key) || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!ventaActiva() || dialogoAbierto()) return;
+  if (hayModalAbierto()) {
+    // "Venta realizada" se quita sola al empezar con lo del siguiente cliente
+    const ventana = document.getElementById('contenido-modal');
+    if (!ventana.alEscribir) return;
+    ventana.alEscribir();
+  } else if (esCampo(e.target)) return;
+  entradaCodigo.focus();
+});
+
+document.getElementById('seccion-venta').addEventListener('click', (e) => {
+  if (hayModalAbierto() || esCampo(e.target)) return;
+  if (!window.getSelection().isCollapsed) return; // se está seleccionando un texto para copiarlo
+  entradaCodigo.focus();
 });
 
 // Cambios de cantidad y quitar renglones
+function quitarRenglon(i) {
+  Venta.carrito.splice(i, 1);
+  // El elegido sigue siendo el mismo producto; si es el que se quitó, el que quedó en su lugar
+  if (i < Venta.filaSeleccionada || Venta.filaSeleccionada >= Venta.carrito.length) Venta.filaSeleccionada -= 1;
+}
+document.getElementById('cuerpo-venta').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !esCantidad(e.target)) return;
+  e.preventDefault();
+  entradaCodigo.focus(); // al salir del campo se guarda la cantidad
+});
+document.getElementById('cuerpo-venta').addEventListener('focusout', (e) => {
+  // Lo que se puso en el campo desde el programa (no con el teclado) no avisa solo que cambió
+  if (esCantidad(e.target) && e.target.value !== e.target.defaultValue) e.target.dispatchEvent(new Event('change', { bubbles: true }));
+});
 document.getElementById('cuerpo-venta').addEventListener('change', (e) => {
   if (!e.target.classList.contains('cantidad')) return;
   const i = Number(e.target.dataset.indice);
   const renglon = Venta.carrito[i];
   if (!renglon) return;
   const nueva = Math.round(Number(e.target.value) * 1000) / 1000;
-  if (nueva > 0) {
+  if (nueva > CANTIDAD_MAXIMA) {
+    aviso(`${e.target.value} parece un código de barras, no una cantidad: se quedó en ${renglon.cantidad}`, 'error');
+  } else if (nueva > 0) {
     if (renglon.caja && !Number.isInteger(nueva)) aviso('Las cajas se venden completas: escribe 1, 2, 3…', 'error');
     else if (alcanza(renglon, nueva)) renglon.cantidad = nueva;
   } else {
-    Venta.carrito.splice(i, 1);
+    quitarRenglon(i);
   }
-  pintarVenta();
+  pintarVenta({ mostrar: false });
+  if (nueva > 0 && nueva <= CANTIDAD_MAXIMA && renglon.cantidad === nueva && !renglon.prestamo) avisarExistencia(renglon.producto);
   entradaCodigo.focus();
 });
 
@@ -915,9 +1264,8 @@ document.getElementById('cuerpo-venta').addEventListener('click', (e) => {
   }
   const boton = e.target.closest('.boton-quitar');
   if (boton) {
-    Venta.carrito.splice(Number(boton.dataset.indice), 1);
-    if (Venta.filaSeleccionada >= Venta.carrito.length) Venta.filaSeleccionada = Venta.carrito.length - 1;
-    pintarVenta();
+    quitarRenglon(Number(boton.dataset.indice));
+    pintarVenta({ mostrar: false });
     entradaCodigo.focus();
     return;
   }
@@ -926,39 +1274,43 @@ document.getElementById('cuerpo-venta').addEventListener('click', (e) => {
   const fila = e.target.closest('tr[data-indice]');
   if (fila) {
     Venta.filaSeleccionada = Number(fila.dataset.indice);
+    for (const c of Capturas.cola) if (c.ticket === Venta) c.otraSeleccion = true;
     e.currentTarget.querySelectorAll('tr.seleccionado').forEach((tr) => tr.classList.remove('seleccionado'));
     fila.classList.add('seleccionado');
   }
 });
 
 document.addEventListener('keydown', (e) => {
-  if (!['+', '-'].includes(e.key) || hayModalAbierto() || Venta.filaSeleccionada < 0) return;
-  if (!document.getElementById('seccion-venta').classList.contains('activa')) return;
+  if (!['+', '-'].includes(e.key) || hayModalAbierto() || !ventaActiva()) return;
   // Mientras se escribe (un código con guion, la cantidad de un renglón) el + y el - se escriben normal:
   // solo cambian la cantidad con la caja del código vacía o fuera de los campos
-  const campo = e.target;
-  const editable = campo instanceof HTMLInputElement || campo instanceof HTMLTextAreaElement || campo instanceof HTMLSelectElement;
-  if (editable && (campo !== entradaCodigo || campo.value !== '')) return;
+  if (esCampo(e.target) && (e.target !== entradaCodigo || e.target.value !== '')) return;
+  if (!Venta.carrito[Venta.filaSeleccionada] && !Capturas.trabajando) return;
+  e.preventDefault();
+  trasCapturas(() => cambiarPorUno(e.key));
+});
+
+function cambiarPorUno(tecla) {
   const renglon = Venta.carrito[Venta.filaSeleccionada];
   if (!renglon) return;
-  e.preventDefault();
-  if (e.key === '+') {
+  if (tecla === '+') {
     const mas = Math.round((renglon.cantidad + 1) * 1000) / 1000;
-    if (alcanza(renglon, mas)) renglon.cantidad = mas;
+    const sePuede = alcanza(renglon, mas);
+    if (sePuede) renglon.cantidad = mas;
     pintarVenta();
+    if (sePuede && !renglon.prestamo) avisarExistencia(renglon.producto);
     return;
   }
   renglon.cantidad = Math.round((renglon.cantidad - 1) * 1000) / 1000;
-  if (renglon.cantidad <= 0) {
-    Venta.carrito.splice(Venta.filaSeleccionada, 1);
-    Venta.filaSeleccionada = Math.min(Venta.filaSeleccionada, Venta.carrito.length - 1);
-  }
+  if (renglon.cantidad <= 0) quitarRenglon(Venta.filaSeleccionada);
   pintarVenta();
-});
+}
 
 // F4: borra la venta de la pestaña (si hay más tickets, la pestaña se cierra). Si tiene artículos
 // pregunta antes: F4 está junto a F3 y F5, y un toque sin querer borraba toda la venta.
 async function cancelarVenta() {
+  await capturasListas();
+  if (hayModalAbierto()) return;
   if (ticketVacio(Venta)) {
     if (Tickets.lista.length > 1) quitarTicket(Tickets.actual);
     entradaCodigo.focus();
@@ -1070,14 +1422,8 @@ async function cargarCotizacion(id, boton) {
       avisos.push(`"${r.descripcion}" es un cóctel: ármalo con el botón Cóctel (F10)`);
       continue;
     }
-    const existencia = existenciaLocal(producto);
-    const cantidad = Math.min(r.cantidad, existencia);
-    if (!(cantidad > 0)) {
-      avisos.push(`No hay existencia de "${r.descripcion}"`);
-      continue;
-    }
-    if (cantidad < r.cantidad) avisos.push(`De "${r.descripcion}" solo hay ${cantidad} (se cotizaron ${r.cantidad})`);
-    carrito.push({ producto, cantidad });
+    if (r.cantidad > existenciaLocal(producto) + 1e-9) avisos.push(`De "${r.descripcion}" en el sistema hay ${textoHay(producto)} (se cotizaron ${r.cantidad}): revisa que los tengas`);
+    carrito.push({ producto, cantidad: r.cantidad });
   }
   Venta.carrito = carrito;
   Venta.filaSeleccionada = carrito.length - 1;
@@ -1111,16 +1457,15 @@ function abrirBusquedaProducto() {
     <div class="pie"><small>↑↓ para moverse, Enter para agregar, Esc para cerrar</small></div>
   `);
 
-  let resultados = [];
-  let seleccion = 0;
   const entrada = modal.querySelector('#entrada-busqueda');
   const cuerpo = modal.querySelector('#resultados-productos');
+  const buscador = buscadorProductos(entrada, cuerpo, { alCambiar: pintarResultados, conVacio: true });
 
   function pintarResultados() {
-    cuerpo.innerHTML = resultados
+    cuerpo.innerHTML = buscador.resultados
       .map((p, i) => {
         const existencia = existenciaLocal(p);
-        return `<tr data-indice="${i}" class="${i === seleccion ? 'seleccionado' : ''}">
+        return `<tr data-indice="${i}" class="${i === buscador.seleccion ? 'seleccionado' : ''}">
           <td>${escaparHtml(p.descripcion)}${p.es_coctel ? ' <span class="chip ok">Cóctel</span>' : ''}${p.codigo_barras ? `<br><small>${escaparHtml(p.codigo_barras)}</small>` : ''}</td>
           <td class="num">${dinero(p.precio_venta)}${vendeCaja(p) ? `<br><small>caja c/${p.piezas_caja}: ${dinero(p.precio_caja)}</small>` : ''}</td>
           <td class="num">${p.precio_mayoreo != null ? dinero(p.precio_mayoreo) + (p.cantidad_mayoreo ? `<br><small>desde ${p.cantidad_mayoreo}</small>` : '') : '—'}</td>
@@ -1130,42 +1475,18 @@ function abrirBusquedaProducto() {
       .join('') || '<tr><td colspan="4" class="vacio">Sin resultados</td></tr>';
   }
 
-  let temporizador = null;
-  entrada.addEventListener('input', () => {
-    clearTimeout(temporizador);
-    temporizador = setTimeout(async () => {
-      try {
-        resultados = await api('/api/productos/buscar?q=' + encodeURIComponent(entrada.value));
-      } catch (err) {
-        aviso(err.message, 'error');
-        resultados = [];
-      }
-      seleccion = 0;
-      pintarResultados();
-    }, 200);
-  });
-
-  function elegir(i) {
-    if (!resultados[i]) return;
-    if (agregarProducto(resultados[i], 1)) cerrarModal();
+  function agregar(producto) {
+    if (producto && agregarProducto(producto, 1)) cerrarModal();
   }
 
   entrada.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); seleccion = Math.min(seleccion + 1, resultados.length - 1); pintarResultados(); }
-    if (e.key === 'ArrowUp') { e.preventDefault(); seleccion = Math.max(seleccion - 1, 0); pintarResultados(); }
-    if (e.key === 'Enter') { e.preventDefault(); elegir(seleccion); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); buscador.mover(1); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); buscador.mover(-1); }
+    if (e.key === 'Enter') { e.preventDefault(); buscador.elegir().then(agregar); }
   });
   cuerpo.addEventListener('click', (e) => {
     const fila = e.target.closest('tr[data-indice]');
-    if (fila) elegir(Number(fila.dataset.indice));
-  });
-  // El renglón bajo el cursor queda como el elegido (Enter agrega ese); sin volver a pintar la lista
-  cuerpo.addEventListener('mouseover', (e) => {
-    const fila = e.target.closest('tr[data-indice]');
-    if (!fila || Number(fila.dataset.indice) === seleccion) return;
-    seleccion = Number(fila.dataset.indice);
-    cuerpo.querySelectorAll('tr.seleccionado').forEach((tr) => tr.classList.remove('seleccionado'));
-    fila.classList.add('seleccionado');
+    if (fila) agregar(buscador.resultados[Number(fila.dataset.indice)]);
   });
 }
 
@@ -1179,24 +1500,125 @@ const FORMAS_COBRO = [
   { valor: 'credito', nombre: 'Crédito', detalle: 'Fiado', tecla: 'C', icono: 'i-pago-credito' },
 ];
 
-async function abrirCobro() {
+let abriendoCobro = false;
+// elegido: si hay que volver a cobrar, la forma de pago, el cliente y la nota que ya se habían puesto, y el
+// total que dijo el servidor (es el que vale)
+async function abrirCobro(elegido = {}) {
+  if (abriendoCobro) return; // F12 dos veces seguidas
+  abriendoCobro = true;
+  try {
+    await prepararCobro(elegido);
+  } finally {
+    abriendoCobro = false;
+  }
+}
+
+// Al cobrar, el servidor contestó que la venta ya no suma lo que se ve (cambió un precio o venció la
+// cotización): se ponen los precios de hoy. Regresa qué cambió, para decírselo al cajero antes de cobrar.
+async function ponerPreciosDeHoy({ total, cotizacion }, totalAntes) {
+  const antes = new Map(Venta.carrito.map((r) => [r, precioRenglon(r)]));
+  const cambios = [];
+  if (cotizacion && !cotizacion.vigente && Venta.cotizacion && Venta.cotizacion.vigente) {
+    Venta.cotizacion.vigente = false;
+    cambios.push(`La cotización folio ${Venta.cotizacion.folio} ya venció: se cobra con los precios de hoy`);
+  }
+  try {
+    const quitados = await ponerAlDia([Venta]);
+    if (quitados.length) cambios.push(`Ya no está en el catálogo y se quitó: ${quitados.join(', ')}`);
+  } catch { /* se cobra lo que dice el servidor */ }
+  Venta.filaSeleccionada = Math.min(Venta.filaSeleccionada, Venta.carrito.length - 1);
+  pintarVenta();
+  for (const r of Venta.carrito) {
+    const ahora = precioRenglon(r);
+    if (!r.coctel && Math.abs(ahora - antes.get(r)) >= 0.005) {
+      cambios.push(`${r.producto.descripcion}${r.caja ? ' (caja)' : ''}: ${dinero(antes.get(r))} → ${dinero(ahora)}`);
+    }
+  }
+  return `${[...cambios, ''].join('. ')}El total era ${dinero(totalAntes)} y ahora es ${dinero(total)}.`;
+}
+
+async function preguntarPrecioNuevo(mensaje, totalAntes, elegido) {
+  const { total } = elegido;
+  const seguir = await confirmar({
+    titulo: 'Cambió un precio',
+    mensaje: `${mensaje}${total > totalAntes ? ' Si le vas a respetar el precio al cliente, regresa a la venta y cámbialo con doble clic en el precio.' : ''}`,
+    boton: `Cobrar ${dinero(total)}`,
+    botonNo: 'Regresar a la venta',
+  });
+  if (seguir) abrirCobro(elegido);
+  else entradaCodigo.focus();
+}
+
+// El servidor dice que ya no alcanza (por ejemplo, otra caja acaba de vender el último): se le pregunta al
+// cajero si lo tiene en la mano
+async function preguntarSinExistencia({ producto_id: id, disponible }, elegido) {
+  const suyos = Venta.carrito.filter((r) => Number(r.producto.id) === Number(id));
+  for (const r of suyos) r.producto.existencia_local = disponible;
+  pintarVenta();
+  if (!suyos.length) return;
+  const seguir = await confirmar({
+    titulo: 'En el sistema ya no hay',
+    mensaje: `De "${suyos[0].producto.descripcion}" en el sistema hay ${textoHay(suyos[0].producto)}. ¿Lo tienes en la mano? Si lo vendes, el jefe recibe un aviso para que se cuente.`,
+    boton: 'Sí lo tengo: cobrar',
+    botonNo: 'Regresar a la venta',
+  });
+  if (seguir) abrirCobro(elegido);
+  else entradaCodigo.focus();
+}
+
+// Un producto sin precio en el catálogo no se cobra en $0 por descuido
+async function preguntarSinPrecio(i, elegido) {
+  const r = Venta.carrito[i];
+  const respuesta = await confirmar({
+    titulo: 'Falta un precio',
+    mensaje: `${r.producto.descripcion} no tiene precio: está en $0.00.`,
+    boton: 'Ponerle precio',
+    otro: 'No cobrarlo ($0.00)',
+    botonNo: 'Regresar a la venta',
+  });
+  if (respuesta === 'otro') {
+    r.enCero = true;
+    pintarVenta();
+    abrirCobro(elegido);
+  } else if (respuesta) abrirPrecioRenglon(i, () => abrirCobro({ ...elegido, total: null }));
+  else entradaCodigo.focus();
+}
+
+async function prepararCobro(elegido) {
+  // Primero entra lo que se acaba de escanear. Si algo no se pudo agregar no se cobra todavía: el cajero ve
+  // qué fue y, si así está bien, vuelve a presionar F12.
+  if (esCantidad(document.activeElement)) entradaCodigo.focus(); // guarda la cantidad que se estaba escribiendo
+  const fallos = Capturas.fallos;
+  if (Capturas.trabajando) aviso('En cuanto entre lo que escaneaste se abre Cobrar…');
+  await capturasListas();
+  if (Capturas.fallos !== fallos) return;
   if (Venta.carrito.length === 0) {
     aviso('No hay artículos en la venta', 'error');
     return;
   }
-  if (!App.apertura) {
-    await pedirApertura({ cancelable: true });
-    if (!App.apertura) return;
+  if (!App.apertura || turnoDeOtroDia()) {
+    if (!(await pedirApertura({ cancelable: true }))) return;
   }
-  const total = totalVenta();
-  const tipoCambio = App.apertura?.tipo_cambio || 0;
   // Solo se puede fiar a clientes con crédito autorizado
   let clientes = [];
   try {
     clientes = (await api('/api/clientes')).filter((c) => c.credito_autorizado);
   } catch { /* sin clientes, el crédito no estará disponible */ }
+  await capturasListas();
+  if (Capturas.fallos !== fallos || hayModalAbierto() || !ventaActiva() || Venta.carrito.length === 0) return;
+  const falta = Venta.carrito.findIndex((r) => sinPrecio(r) && !r.enCero);
+  if (falta >= 0) {
+    preguntarSinPrecio(falta, elegido);
+    return;
+  }
+  // De aquí en adelante la venta ya no cambia mientras la ventana esté abierta
+  const total = elegido.total ?? totalVenta();
+  const tipoCambio = App.apertura?.tipo_cambio || 0;
+  const sugerido = clientes.find((c) => c.id === (elegido.cliente || Venta.clienteSugerido)); // el del préstamo que se está cobrando
+  const sinAgregar = Capturas.sinAgregar.filter((c) => c.ticket === Venta);
   const modal = abrirModal(`
     <h3>Cobrar</h3>
+    ${sinAgregar.length ? `<div class="mensaje-error">No se agregó a esta venta: ${escaparHtml(sinAgregar.map((c) => c.motivo).join(' · '))}</div>` : ''}
     <div class="total-cobro">${dinero(total)}</div>
     ${tipoCambio > 0 ? `<div class="conteo-articulos" style="text-align:center">≈ ${(total / tipoCambio).toFixed(2)} USD (T.C. $${tipoCambio.toFixed(2)})</div>` : ''}
     <div class="formas-pago" role="radiogroup" aria-label="Forma de pago">
@@ -1220,8 +1642,8 @@ async function abrirCobro() {
       </label>
       <label id="etiqueta-cliente" hidden>Cliente
         <select id="cobro-cliente">
-          ${clientes.map((c) => `<option value="${c.id}" ${c.id === Venta.clienteSugerido ? 'selected' : ''}>${escaparHtml(c.nombre)} (debe ${dinero(c.saldo)}${c.credito_disponible != null ? `, disponible ${dinero(c.credito_disponible)}` : ''})</option>`).join('') ||
-            '<option value="" disabled selected>No hay clientes con crédito autorizado</option>'}
+          <option value="" disabled ${sugerido ? '' : 'selected'}>${clientes.length ? 'Elige al cliente…' : 'No hay clientes con crédito autorizado'}</option>
+          ${clientes.map((c) => `<option value="${c.id}" ${c === sugerido ? 'selected' : ''}>${escaparHtml(c.nombre)} (debe ${dinero(c.saldo)}${c.credito_disponible != null ? `, disponible ${dinero(c.credito_disponible)}` : ''})</option>`).join('')}
         </select>
       </label>
     </div>
@@ -1291,44 +1713,73 @@ async function abrirCobro() {
   pago.addEventListener('input', actualizar);
   pagoUsd.addEventListener('input', actualizar);
   mixtoEfectivo.addEventListener('input', actualizar);
+  modal.querySelector('#cobro-nota').value = elegido.nota || '';
   pago.focus();
   pago.select();
   actualizar();
+  if (elegido.forma && elegido.forma !== 'efectivo') elegirForma(elegido.forma);
 
   let cobrando = false;
+  let cobrada = false;
+  const escaneado = []; // lo que se escaneó mientras se cobraba
   async function confirmar(imprimir) {
     if (cobrando) return; // evita cobrar dos veces con doble Enter
     const errorEl = modal.querySelector('#cobro-error');
     errorEl.hidden = true;
+    const cliente = modal.querySelector('#cobro-cliente');
+    if (forma.value === 'credito' && !cliente.value) {
+      errorEl.textContent = clientes.length ? 'Elige a qué cliente se le fía' : 'No hay clientes con crédito autorizado: elige otra forma de pago';
+      errorEl.hidden = false;
+      cliente.focus();
+      return;
+    }
     cobrando = true;
+    App.modalBloqueado = true; // Esc ya no la quita: la venta se está guardando
+    let precioNuevo = null; // { mensaje, total }
+    let sinExistencia = null;
     try {
       const respuesta = await api('/api/ventas', {
         method: 'POST',
         body: {
           partidas: Venta.carrito.map((r) => {
             if (r.producto.comun) return { comun: true, descripcion: r.producto.descripcion, cantidad: r.cantidad, precio: r.producto.precio_venta };
-            const especial = r.precioManual != null ? { precio_manual: Number(r.precioManual) } : {};
+            const especial = r.precioManual != null ? { precio_manual: Number(r.precioManual) } : sinPrecio(r) && r.enCero ? { en_cero: true } : {};
+            // Ya se le avisó al cajero (en el renglón) y de todos modos lo vende: lo tiene en la mano
+            if (!r.prestamo && faltaExistencia(r.producto)) especial.sin_existencia = true;
             if (r.prestamo) return { producto_id: r.producto.id, cantidad: r.cantidad, prestamo_detalle_id: r.prestamo.detalle_id, ...especial };
             if (r.caja) return { producto_id: r.producto.id, cantidad: r.cantidad, caja: true, ...especial };
-            if (r.coctel) return { producto_id: r.producto.id, cantidad: r.cantidad, coctel: { id: r.coctel.id, grupo: r.coctel.grupo, precio: r.coctel.precio } };
+            if (r.coctel) return { producto_id: r.producto.id, cantidad: r.cantidad, coctel: { id: r.coctel.id, grupo: r.coctel.grupo, precio: r.coctel.precio }, ...(especial.sin_existencia ? { sin_existencia: true } : {}) };
             return { producto_id: r.producto.id, cantidad: r.cantidad, ...(r.mayoreo ? { mayoreo: true } : {}), ...especial };
           }),
           forma_pago: forma.value,
-          pago: forma.value === 'efectivo' ? Number(pago.value) : totalVenta(),
+          total_esperado: total,
+          pago: forma.value === 'efectivo' ? Number(pago.value) : total,
           pago_usd: forma.value === 'dolar' ? Number(pagoUsd.value) : null,
           pago_efectivo: forma.value === 'mixto' ? Number(mixtoEfectivo.value) : null,
-          cliente_id: forma.value === 'credito' ? Number(modal.querySelector('#cobro-cliente').value) : null,
+          cliente_id: forma.value === 'credito' ? Number(cliente.value) : null,
           nota: modal.querySelector('#cobro-nota').value,
           cotizacion_id: Venta.cotizacion ? Venta.cotizacion.id : null,
         },
       });
+      cobrada = true;
       terminarTicketActual();
       if (respuesta.cotizacion) revisarCotizaciones();
       if (imprimir) await imprimirTicket(respuesta.ventaId, false);
       mostrarVentaTerminada(respuesta);
+      if (respuesta.inventarioPendiente) revisarSincronizacion(); // el aviso de la barra cambia al momento
     } catch (err) {
       errorEl.textContent = err.message;
       errorEl.hidden = false;
+      if (err.codigo === 'PAGO_EXCESIVO') {
+        const campo = forma.value === 'dolar' ? pagoUsd : pago;
+        campo.focus();
+        campo.select();
+      }
+      if (err.codigo === 'SIN_EXISTENCIA' && err.datos.producto_id) sinExistencia = err.datos;
+      if (err.codigo === 'PRECIO_CAMBIO') {
+        precioNuevo = { mensaje: await ponerPreciosDeHoy(err.datos, total), total: err.datos.total };
+        errorEl.textContent = precioNuevo.mensaje;
+      }
       if (err.codigo === 'COTIZACION_USADA') {
         // Ya se cobró en otra caja o la cancelaron: la venta sigue, pero con los precios de hoy
         Venta.cotizacion = null;
@@ -1346,12 +1797,46 @@ async function abrirCobro() {
       }
     } finally {
       cobrando = false;
+      App.modalBloqueado = false;
+      if (escaneado.length && !cobrada && modal.isConnected) {
+        cerrarModal(); // la venta sigue sin cobrar y su total va a cambiar
+        aviso(errorEl.textContent, 'error', 6000);
+      }
+      for (const codigo of escaneado.splice(0)) {
+        capturar(codigo, { alAgregar: (p) => { if (cobrada) aviso(`${p.descripcion} quedó en la siguiente venta`); } });
+      }
+    }
+    if (precioNuevo && modal.isConnected) {
+      const nota = modal.querySelector('#cobro-nota').value;
+      cerrarModal();
+      preguntarPrecioNuevo(precioNuevo.mensaje, total, { forma: forma.value, cliente: Number(cliente.value), nota, total: precioNuevo.total });
+    }
+    if (sinExistencia && modal.isConnected) {
+      const nota = modal.querySelector('#cobro-nota').value;
+      cerrarModal();
+      preguntarSinExistencia(sinExistencia, { ...elegido, forma: forma.value, cliente: Number(cliente.value), nota });
     }
   }
 
+  // Un producto escaneado con esta ventana abierta ("ah, y también esto") se agrega a la venta; su código
+  // nunca se toma como el dinero que entregó el cliente
+  modal.alEscanear = ({ texto, campo, valor }) => {
+    if (cobrando) {
+      if (esCampo(campo) && campo.isConnected) campo.value = valor;
+      escaneado.push(texto);
+      aviso('Se está cobrando: lo que escaneaste se agrega en cuanto termine');
+      return true;
+    }
+    cerrarModal();
+    capturar(texto, {
+      alAgregar: (p) => aviso(`Se agregó ${p.descripcion}: el total ahora es ${dinero(totalVenta())}. Vuelve a cobrar (F12).`, '', 7000),
+    });
+    return true;
+  };
+
   modal.querySelector('#cobro-sin-imprimir').addEventListener('click', () => confirmar(false));
   modal.querySelector('#cobro-imprimir').addEventListener('click', () => confirmar(true));
-  modal.querySelector('#cobro-cancelar').addEventListener('click', cerrarModal);
+  modal.querySelector('#cobro-cancelar').addEventListener('click', () => { if (!cobrando) cerrarModal(); });
   const teclasForma = Object.fromEntries(FORMAS_COBRO.map((f) => [f.tecla.toLowerCase(), f.valor]));
   modal.addEventListener('keydown', (e) => {
     // E, T, D, M, C eligen la forma de pago (salvo al escribir la nota o elegir el cliente)
@@ -1377,7 +1862,7 @@ function mostrarVentaTerminada({ folio, cambio, inventarioPendiente, avisoSincro
     ${cotizacion ? `<div class="franja-aviso info">Se cobró la cotización folio ${cotizacion.folio}${cotizacion.vigente ? ' con sus precios' : ' (vencida: con los precios de hoy)'}.</div>` : ''}
     <div>CAMBIO:</div>
     <div class="cambio-grande">${dinero(cambio)}</div>
-    ${inventarioPendiente ? `<div class="franja-aviso info">${escaparHtml(avisoSincronizacion || 'El inventario se actualizará en la central cuando vuelva el internet.')}</div>` : ''}
+    ${inventarioPendiente ? `<div class="franja-aviso info">${escaparHtml(avisoSincronizacion || 'El inventario se actualizará en la central en cuanto vuelva la conexión.')}</div>` : ''}
     <div class="pie">
       <button class="boton primario grande" id="terminada-cerrar">Cerrar (Enter/Esc)</button>
     </div>
@@ -1386,6 +1871,12 @@ function mostrarVentaTerminada({ folio, cambio, inventarioPendiente, avisoSincro
   modal.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); cerrarModal(); }
   });
+  // Al escanear (o escribir) lo del siguiente cliente esta ventana se quita y el código entra a la venta;
+  // el cambio del anterior se sigue viendo un momento
+  modal.alEscribir = () => {
+    cerrarModal();
+    aviso(`Venta anterior: folio ${folio}, cambio ${dinero(cambio)}`, 'exito', 8000);
+  };
 }
 
 // Texto corto de cómo se pagó una venta (para el historial)
@@ -1400,8 +1891,8 @@ function descripcionPago(venta) {
 
 async function imprimirTicket(ventaId, cerrarAlTerminar = true) {
   try {
-    const venta = await api('/api/ventas/' + ventaId);
-    await Impresion.imprimirVenta(venta);
+    const impresion = (body) => api(`/api/ventas/${ventaId}/impresion`, { method: 'POST', body });
+    if (!(await Impresion.imprimirVenta(await impresion()))) await impresion({ fallo: true });
   } catch (err) {
     aviso('No se pudo imprimir el ticket: ' + err.message, 'error');
   }
@@ -1416,6 +1907,83 @@ async function reimprimirUltimoTicket() {
   } catch (err) {
     aviso(err.message, 'error');
   }
+}
+
+// ---------- Devolver productos de una venta ----------
+// Qué se devuelve, cuánto y por qué. Resuelve lo que hay que mandar al servidor, o null si se arrepintió.
+function pedirDevolucion(venta) {
+  const renglones = venta.partidas
+    .filter((p) => !p.coctel && p.importe > 0)
+    .map((p) => {
+      const vendidas = Number(p.cajas || p.cantidad);
+      return { ...p, vendidas, quedan: Math.round((vendidas - p.devuelto) * 1000) / 1000 };
+    })
+    .filter((p) => p.quedan > 0);
+  if (!renglones.length) {
+    aviso(venta.partidas.some((p) => p.coctel) ? 'Lo que va en un cóctel no se devuelve por separado' : 'Ya se devolvió todo lo de esta venta', 'error');
+    return Promise.resolve(null);
+  }
+  const aCredito = venta.forma_pago === 'credito';
+  return new Promise((resolver) => {
+    const dialogo = abrirDialogo(`
+      <h3>Devolver productos · venta folio ${venta.folio}</h3>
+      <p>Escribe cuántos devuelve de cada uno. ${aCredito ? 'Se descuenta de lo que debe el cliente.' : 'El dinero se entrega en efectivo y sale de la caja de hoy.'}</p>
+      <div class="resultados-busqueda"><table class="tabla">
+        <thead><tr><th>Descripción</th><th class="num">Se llevó</th><th class="num">Devuelve</th><th class="num">Importe</th></tr></thead>
+        <tbody>${renglones.map((p, i) => `<tr>
+          <td>${escaparHtml(p.descripcion)}${p.devuelto ? `<br><small class="texto-suave">ya devolvió ${p.devuelto}</small>` : ''}</td>
+          <td class="num">${p.vendidas}${p.cajas ? ` caja${p.vendidas === 1 ? '' : 's'}` : ''}</td>
+          <td class="num"><input type="number" class="cantidad" data-dev="${i}" min="0" max="${p.quedan}" step="${p.cajas ? 1 : 'any'}" value="${renglones.length === 1 && p.quedan === 1 ? 1 : 0}" aria-label="Cuántos devuelve de ${escaparHtml(p.descripcion)}"></td>
+          <td class="num" data-importe="${i}"></td></tr>`).join('')}</tbody>
+      </table></div>
+      <label>Motivo <input type="text" id="dev-motivo" maxlength="200" autocomplete="off" placeholder="Ej. Se equivocó de medicamento"></label>
+      <label style="flex-direction:row; align-items:center; gap:8px">
+        <input type="checkbox" id="dev-anaquel" checked style="width:auto"> Se puede volver a vender (quita la palomita si viene abierto o dañado)
+      </label>
+      <div class="total-cobro" id="dev-total"></div>
+      <div id="dev-error" class="mensaje-error" hidden></div>
+      <div class="pie">
+        <button class="boton" data-respuesta="no">Regresar</button>
+        <button class="boton peligro" data-respuesta="si">Devolver</button>
+      </div>`);
+    dialogo.classList.add('ancho');
+    let respuesta = null;
+    alCerrarDialogo = () => {
+      document.getElementById('contenido-dialogo').classList.remove('ancho');
+      resolver(respuesta);
+    };
+    const leer = (i) => Math.round((Number(dialogo.querySelector(`[data-dev="${i}"]`).value) || 0) * 1000) / 1000;
+    const importe = (p, n) => redondear2((Number(p.importe) / p.vendidas) * n);
+    const pintar = () => {
+      renglones.forEach((p, i) => { dialogo.querySelector(`[data-importe="${i}"]`).textContent = dinero(importe(p, leer(i))); });
+      dialogo.querySelector('#dev-total').textContent = dinero(renglones.reduce((t, p, i) => t + importe(p, leer(i)), 0));
+    };
+    const aceptar = () => {
+      const motivo = dialogo.querySelector('#dev-motivo').value.trim();
+      const partidas = renglones.map((p, i) => ({ detalle_id: p.id, cantidad: leer(i) })).filter((p) => p.cantidad !== 0);
+      const mal = renglones.find((p, i) => leer(i) < 0 || leer(i) > p.quedan || (p.cajas && !Number.isInteger(leer(i))));
+      const error = !partidas.length ? 'Escribe cuántos devuelve'
+        : mal ? `De "${mal.descripcion}" puede devolver hasta ${mal.quedan}${mal.cajas ? ' caja(s) completa(s)' : ''}`
+          : !motivo ? 'Escribe el motivo de la devolución' : '';
+      if (error) {
+        const el = dialogo.querySelector('#dev-error');
+        el.textContent = error;
+        el.hidden = false;
+        if (partidas.length && !mal) dialogo.querySelector('#dev-motivo').focus();
+        return;
+      }
+      respuesta = { partidas, motivo, al_anaquel: dialogo.querySelector('#dev-anaquel').checked };
+      cerrarDialogo();
+    };
+    dialogo.addEventListener('input', pintar);
+    dialogo.querySelector('[data-respuesta="si"]').addEventListener('click', aceptar);
+    dialogo.querySelector('[data-respuesta="no"]').addEventListener('click', cerrarDialogo);
+    dialogo.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); aceptar(); }
+    });
+    pintar();
+    dialogo.querySelector('[data-dev]').select();
+  });
 }
 
 // ---------- Historial de ventas (estilo Eleventa) ----------
@@ -1448,6 +2016,7 @@ async function abrirVentasDelDia() {
              <b>Cliente:</b> <span id="hv-d-cliente">-</span><br>
              <b>Fecha:</b> <span id="hv-d-fecha">-</span></p>
           <div id="hv-d-cancelacion" class="mensaje-error" hidden></div>
+          <div id="hv-d-devolucion" class="franja-aviso info" hidden></div>
           <div class="resultados-busqueda historial-tabla">
             <table class="tabla">
               <thead><tr><th class="num">Cant.</th><th>Descripción</th><th class="num">Importe</th></tr></thead>
@@ -1462,6 +2031,7 @@ async function abrirVentasDelDia() {
           </table>
           <div class="acciones">
             <button class="boton primario" id="hv-imprimir"><svg class="icono"><use href="#i-imprimir"/></svg>Imprimir copia</button>
+            <button class="boton" id="hv-devolver" hidden>Devolver productos</button>
             <button class="boton peligro-suave" id="hv-cancelar" hidden><svg class="icono"><use href="#i-x"/></svg>Cancelar venta</button>
           </div>
         </div>
@@ -1489,13 +2059,13 @@ async function abrirVentasDelDia() {
           <td class="num">${v.folio}</td>
           <td class="num">${v.articulos}</td>
           <td>${escaparHtml(String(v.fecha).slice(11, 16))}</td>
-          <td>${escaparHtml(NOMBRES_FORMA_PAGO[v.forma_pago] || v.forma_pago)}</td>
-          <td class="num">${dinero(v.total)}</td>
+          <td>${v.devolucion_de ? '<span class="chip pendiente">Devolución</span>' : escaparHtml(NOMBRES_FORMA_PAGO[v.forma_pago] || v.forma_pago)}</td>
+          <td class="num">${dinero(v.total)}${v.devuelto ? `<br><small class="texto-suave">devolvió ${dinero(v.devuelto)}</small>` : ''}</td>
         </tr>`
       )
       .join('') || '<tr><td colspan="5">Sin ventas ese día</td></tr>';
     const activas = visibles.filter((v) => !v.cancelada);
-    modal.querySelector('#hv-resumen').innerHTML = `<span>${activas.length} venta(s)</span><b>${dinero(activas.reduce((t, v) => t + v.total, 0))}</b>`;
+    modal.querySelector('#hv-resumen').innerHTML = `<span>${activas.filter((v) => !v.devolucion_de).length} venta(s)</span><b>${dinero(activas.reduce((t, v) => t + v.total, 0))}</b>`;
   }
 
   async function cargarVentas() {
@@ -1518,7 +2088,7 @@ async function abrirVentasDelDia() {
     modal.querySelector('#hv-sin-seleccion').hidden = true;
     modal.querySelector('#hv-detalle').hidden = false;
     modal.querySelector('#hv-d-folio').textContent = venta.folio;
-    modal.querySelector('#hv-d-estado').innerHTML = venta.cancelada ? '<span class="chip cancelada">Cancelada</span>' : '';
+    modal.querySelector('#hv-d-estado').innerHTML = venta.cancelada ? '<span class="chip cancelada">Cancelada</span>' : venta.devolucion_de ? '<span class="chip pendiente">Devolución</span>' : '';
     modal.querySelector('#hv-d-cajero').textContent = venta.cajero;
     modal.querySelector('#hv-d-cliente').textContent = venta.cliente || '—';
     modal.querySelector('#hv-d-fecha').textContent = venta.fecha;
@@ -1527,9 +2097,13 @@ async function abrirVentasDelDia() {
     cancelacion.textContent = venta.cancelada
       ? `Cancelada el ${venta.cancelada_fecha} por ${venta.cancelada_por_nombre || ''}: ${venta.motivo_cancelacion || ''}`
       : '';
+    const devolucion = modal.querySelector('#hv-d-devolucion');
+    devolucion.hidden = !venta.devolucion_de && !venta.devoluciones.length;
+    devolucion.textContent = venta.devolucion_de ? venta.nota
+      : venta.devoluciones.map((d) => `El ${fechaDiaCorta(d.fecha)} devolvió ${dinero(d.total)} (folio ${d.folio})`).join(' · ');
     modal.querySelector('#hv-d-partidas').innerHTML = venta.partidas
       .map((p) => `<tr><td class="num">${p.cajas ? `${p.cajas} caja${p.cajas === 1 ? '' : 's'}` : p.cantidad}</td>
-        <td>${escaparHtml(p.descripcion)}${p.coctel ? ` <span class="chip ok">${escaparHtml(p.coctel)}</span>` : ''}${Number(p.precio_manual) === 1 ? ' <span class="chip pendiente">Precio especial</span>' : ''}</td>
+        <td>${escaparHtml(p.descripcion)}${p.coctel ? ` <span class="chip ok">${escaparHtml(p.coctel)}</span>` : ''}${Number(p.precio_manual) === 1 ? ' <span class="chip pendiente">Precio especial</span>' : ''}${p.devuelto ? ` <span class="chip pendiente">Devolvió ${p.devuelto}</span>` : ''}</td>
         <td class="num">${dinero(p.importe)}</td></tr>`)
       .join('');
     modal.querySelector('#hv-d-forma').textContent = NOMBRES_FORMA_PAGO[venta.forma_pago] || venta.forma_pago;
@@ -1537,7 +2111,11 @@ async function abrirVentasDelDia() {
     modal.querySelector('#hv-d-cambio').textContent = dinero(venta.cambio);
     modal.querySelector('#hv-d-total').textContent = dinero(venta.total);
     // Solo se cancelan ventas del turno actual (todavía sin corte de caja)
-    modal.querySelector('#hv-cancelar').hidden = Boolean(venta.cancelada || venta.corte_id);
+    const esDevolucion = Boolean(venta.devolucion_de);
+    modal.querySelector('#hv-cancelar').hidden = Boolean(venta.cancelada || venta.corte_id || esDevolucion || venta.devoluciones.length);
+    // Devolver uno o varios productos, también de otro día
+    modal.querySelector('#hv-devolver').hidden = Boolean(venta.cancelada || esDevolucion
+      || venta.sucursal_id !== App.usuario.sucursal_id || !venta.partidas.some((p) => !p.coctel && p.importe > 0 && (p.cajas || p.cantidad) > p.devuelto + 0.0005));
     pintarLista();
   }
 
@@ -1552,12 +2130,35 @@ async function abrirVentasDelDia() {
     });
     if (motivo === null) return;
     try {
-      await api(`/api/ventas/${venta.id}/cancelar`, { method: 'POST', body: { motivo } });
-      aviso(`Venta folio ${venta.folio} cancelada`, 'exito');
+      const { cotizacion } = await api(`/api/ventas/${venta.id}/cancelar`, { method: 'POST', body: { motivo } });
+      aviso(`Venta folio ${venta.folio} cancelada${cotizacion
+        ? `. La cotización folio ${cotizacion.folio} ${cotizacion.disponible ? 'ya se puede' : 'se podrá'} volver a cobrar${cotizacion.disponible ? '' : ' cuando vuelva la conexión'}`
+        : ''}`, 'exito');
+      if (cotizacion) revisarCotizaciones();
       await cargarVentas();
       await mostrarDetalle(venta.id);
     } catch (err) {
       aviso(err.message, 'error');
+    }
+  }
+
+  async function devolverSeleccionada() {
+    try {
+      const venta = await api('/api/ventas/' + ventaSeleccionada);
+      const pedido = await pedirDevolucion(venta);
+      if (!pedido) return;
+      const r = await api(`/api/ventas/${venta.id}/devolver`, { method: 'POST', body: pedido });
+      const favor = r.saldo_cliente < 0 ? ` Le quedan ${dinero(-r.saldo_cliente)} a favor en su cuenta.` : '';
+      aviso(r.a_credito ? `Se descontaron ${dinero(r.total)} de lo que debe el cliente.${favor}` : `Entrega ${dinero(r.total)} en efectivo al cliente`, 'exito', 8000);
+      await cargarVentas();
+      if (ventas.some((v) => v.id === venta.id)) await mostrarDetalle(venta.id);
+      await imprimirTicket(r.id, false);
+    } catch (err) {
+      aviso(err.message, 'error', 6000);
+      if (err.codigo === 'SIN_APERTURA') {
+        cerrarModal();
+        await pedirApertura({ cancelable: true });
+      }
     }
   }
 
@@ -1569,6 +2170,7 @@ async function abrirVentasDelDia() {
     if (ventaSeleccionada) imprimirTicket(ventaSeleccionada, false);
   });
   modal.querySelector('#hv-cancelar').addEventListener('click', cancelarSeleccionada);
+  modal.querySelector('#hv-devolver').addEventListener('click', devolverSeleccionada);
   modal.querySelector('#hv-fecha').addEventListener('change', cargarVentas);
   modal.querySelector('#hv-hoy').addEventListener('click', () => {
     modal.querySelector('#hv-fecha').value = new Date().toLocaleDateString('sv-SE');
@@ -1580,7 +2182,7 @@ async function abrirVentasDelDia() {
 }
 
 // ---------- Botones y teclas de la venta ----------
-document.getElementById('boton-cobrar').addEventListener('click', abrirCobro);
+document.getElementById('boton-cobrar').addEventListener('click', () => abrirCobro());
 document.getElementById('boton-buscar').addEventListener('click', abrirBusquedaProducto);
 document.getElementById('boton-cancelar-venta').addEventListener('click', cancelarVenta);
 document.getElementById('boton-reimprimir').addEventListener('click', reimprimirUltimoTicket);
@@ -1598,12 +2200,11 @@ document.addEventListener('app:listo', () => {
 });
 
 document.addEventListener('keydown', (e) => {
-  const ventaActiva = document.getElementById('seccion-venta').classList.contains('activa');
-  if (!ventaActiva || hayModalAbierto()) return;
+  if (!ventaActiva() || hayModalAbierto()) return;
   if (e.key === 'F3') { e.preventDefault(); abrirBusquedaProducto(); }
   if (e.key === 'Insert') { e.preventDefault(); abrirArticuloComun(); }
   if (e.key === 'F10') { e.preventDefault(); abrirCoctel(); }
-  if (e.key === 'F11') { e.preventDefault(); alternarMayoreo(); }
+  if (e.key === 'F11') { e.preventDefault(); trasCapturas(alternarMayoreo); }
   if (e.key === 'F12') { e.preventDefault(); abrirCobro(); }
   if (e.key === 'F4') { e.preventDefault(); cancelarVenta(); }
   // Tickets: Ctrl+N abre otro; Ctrl+Tab (o Ctrl+Shift+Tab) pasa al siguiente (o al anterior)
@@ -1613,14 +2214,19 @@ document.addEventListener('keydown', (e) => {
     cambiarTicket((Tickets.actual + (e.shiftKey ? Tickets.lista.length - 1 : 1)) % Tickets.lista.length);
   }
   // Supr quita el renglón seleccionado; si se está escribiendo un código, borra la letra como siempre
-  if (e.key === 'Delete' && document.activeElement === entradaCodigo && entradaCodigo.value === '' && Venta.filaSeleccionada >= 0) {
+  if (e.key === 'Delete' && (!esCampo(e.target) || (e.target === entradaCodigo && entradaCodigo.value === ''))) {
     e.preventDefault();
-    Venta.carrito.splice(Venta.filaSeleccionada, 1);
-    Venta.filaSeleccionada = Math.min(Venta.filaSeleccionada, Venta.carrito.length - 1);
-    pintarVenta();
+    trasCapturas(() => {
+      if (Venta.filaSeleccionada < 0) return;
+      quitarRenglon(Venta.filaSeleccionada);
+      pintarVenta();
+    });
   }
 });
 
-App.alMostrarSeccion.venta = () => entradaCodigo.focus();
+App.alMostrarSeccion.venta = () => {
+  mostrarElegido();
+  entradaCodigo.focus();
+};
 
 pintarVenta();

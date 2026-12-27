@@ -40,7 +40,9 @@ test('las ventas de cada caja llegan a la central y el jefe ve todas las farmaci
     assert.equal((await vender(norte, [{ producto_id: para, cantidad: 1 }], { forma_pago: 'tarjeta', pago: 25 })).status, 200);
     const cancelada = await vender(norte, [{ producto_id: gasas, cantidad: 1 }]);
     assert.equal((await norte.post(`/api/ventas/${cancelada.body.ventaId}/cancelar`, { motivo: 'se equivocó de producto' })).status, 200);
-    clienteId = (await norte.post('/api/clientes', { nombre: 'Doña Mari', limite_credito: 500, credito_autorizado: true })).body.id;
+    clienteId = (await norte.post('/api/clientes', { nombre: 'Doña Mari' })).body.id;
+    const adminEnNorte = await entrar(servidores.norte.base, 'admin', 'admin', { caja: false }); // el crédito lo da un administrador
+    assert.equal((await adminEnNorte.put(`/api/clientes/${clienteId}`, { nombre: 'Doña Mari', limite_credito: 500, credito_autorizado: true })).status, 200);
     const fiada = await vender(norte, [{ producto_id: para, cantidad: 4 }], { forma_pago: 'credito', cliente_id: clienteId, pago: 0 });
     assert.equal(fiada.status, 200, JSON.stringify(fiada.body));
     assert.equal((await norte.post(`/api/clientes/${clienteId}/abonos`, { monto: 30 })).status, 200);

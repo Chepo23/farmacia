@@ -16,7 +16,7 @@ const redondearCantidad = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const pesos = (n) => `$${redondear(n).toFixed(2)}`;
 const pendienteDe = (d) => redondearCantidad(Number(d.cantidad) - Number(d.devuelto) - Number(d.cobrado));
 
-const AVISO_SIN_CONEXION = 'Se registró sin conexión con la central: el inventario se actualizará solo en cuanto vuelva el internet.';
+const AVISO_SIN_CONEXION = 'Se registró sin conexión con la central: el inventario se actualizará solo en cuanto vuelva la conexión.';
 
 function clienteDeLaSucursal(req, clienteId) {
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ? AND activo = 1').get(Number(clienteId));

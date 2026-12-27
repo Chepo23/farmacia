@@ -82,9 +82,9 @@ function clientesParaSubir(caja, ids) {
   return db.prepare(
     `SELECT c.*,
        ROUND(COALESCE((SELECT SUM(total) FROM ventas v WHERE v.cliente_id = c.id AND v.forma_pago = 'credito' AND v.cancelada = 0), 0)
-           - COALESCE((SELECT SUM(monto) FROM abonos a WHERE a.cliente_id = c.id), 0), 2) AS saldo,
-       (SELECT MAX(fecha) FROM ventas v WHERE v.cliente_id = c.id AND v.cancelada = 0) AS ultima_compra,
-       (SELECT MAX(fecha) FROM abonos a WHERE a.cliente_id = c.id) AS ultimo_abono
+           - COALESCE((SELECT SUM(monto) FROM abonos a WHERE a.cliente_id = c.id AND a.cancelado = 0), 0), 2) AS saldo,
+       (SELECT MAX(fecha) FROM ventas v WHERE v.cliente_id = c.id AND v.cancelada = 0 AND v.devolucion_de IS NULL) AS ultima_compra,
+       (SELECT MAX(fecha) FROM abonos a WHERE a.cliente_id = c.id AND a.cancelado = 0) AS ultimo_abono
      FROM clientes c WHERE c.id IN (${enLista(ids)})`
   ).all(...ids).map((c) => ({
     id: c.id,
@@ -139,6 +139,7 @@ function abonosParaSubir(caja, ids) {
   ).all(...ids).map((a) => ({
     id: a.id,
     sucursal_id: a.sucursal_id,
+    quitar: Boolean(a.cancelado), // el que se canceló se quita de la central (queda en el registro de cambios)
     fila: {
       clave: `${caja.clave}:${a.id}`, caja_id: caja.id, sucursal_id: a.sucursal_id, abono_local_id: a.id,
       cliente_clave: `${caja.clave}:${a.cliente_id}`, cliente_nombre: a.cliente_nombre || '', usuario_id: a.usuario_id,
@@ -202,8 +203,11 @@ async function subirLote(tabla, caja, sucursalesCentral) {
     const ajenos = todos.filter((r) => !sucursalesCentral.has(Number(r.sucursal_id))).map((r) => r.id);
     marcar(tabla, ajenos, NO_SE_PUEDE);
     const registros = todos.filter((r) => sucursalesCentral.has(Number(r.sucursal_id)));
-    if (registros.length) {
-      const { data } = await consultar(sb().from(tabla).upsert(registros.map((r) => r.fila), { onConflict: 'clave' }).select('id,clave'));
+    const quitar = registros.filter((r) => r.quitar).map((r) => r.fila.clave);
+    if (quitar.length) await consultar(sb().from(tabla).delete().in('clave', quitar));
+    const quedan = registros.filter((r) => !r.quitar);
+    if (quedan.length) {
+      const { data } = await consultar(sb().from(tabla).upsert(quedan.map((r) => r.fila), { onConflict: 'clave' }).select('id,clave'));
       if (tabla === 'ventas') {
         // El detalle de una venta no cambia: solo se sube la primera vez (si falló a medias, se repone completo)
         const porClave = new Map((data || []).map((f) => [f.clave, Number(f.id)]));

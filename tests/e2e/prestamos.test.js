@@ -27,7 +27,9 @@ test('préstamos a otras farmacias', async (t) => {
   const alta = async (datos) => (await admin.post('/api/productos', { sucursal_id: 2, existencia_inicial: 10, ...datos })).body.id;
   const amox = await alta({ codigo_barras: '7501000000404', descripcion: 'Amoxicilina 500 mg', precio_costo: 40, precio_venta: 89 });
   const ibu = await alta({ codigo_barras: '7501000000202', descripcion: 'Ibuprofeno 400 mg', precio_costo: 12, precio_venta: 30 });
-  const guadalupe = (await norte.post('/api/clientes', { nombre: 'Farmacia Guadalupe', credito_autorizado: true })).body.id;
+  const guadalupe = (await norte.post('/api/clientes', { nombre: 'Farmacia Guadalupe' })).body.id;
+  const adminEnNorte = await entrar(servidores.norte.base, 'admin', 'admin', { caja: false }); // el crédito lo da un administrador
+  assert.equal((await adminEnNorte.put(`/api/clientes/${guadalupe}`, { nombre: 'Farmacia Guadalupe', credito_autorizado: true })).status, 200);
   let prestamo;
   const renglon = (p, id) => p.renglones.find((d) => d.producto_id === id);
 
@@ -118,5 +120,26 @@ test('préstamos a otras farmacias', async (t) => {
     await esperarQue(() => central.db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE tipo IN ('prestamo', 'prestamo_devuelto')").get().n >= 4, 'el registro de cambios');
     const registro = central.db.prepare("SELECT descripcion FROM bitacora WHERE tipo = 'prestamo' ORDER BY id").get().descripcion;
     assert.equal(registro, 'Préstamo P-1 a Farmacia Guadalupe: 3 Amoxicilina 500 mg, 2 Ibuprofeno 400 mg ($144.00 a costo)');
+  });
+
+  await t.test('a quien debe producto no se le da de baja', async () => {
+    const sol = (await norte.post('/api/clientes', { nombre: 'Farmacia del Sol' })).body.id;
+    const enLista = async () => (await norte.get('/api/clientes')).body.find((c) => c.id === sol);
+    const p = (await norte.post('/api/prestamos', { cliente_id: sol, partidas: [{ producto_id: ibu, cantidad: 2 }] })).body;
+    const conDeuda = await norte.del(`/api/clientes/${sol}`);
+    assert.equal(conDeuda.status, 400, 'no debe dinero, pero sí 2 cajas');
+    assert.match(conDeuda.body.error, new RegExp(`prestado \\(P-${p.folio}\\)`));
+    await norte.post(`/api/prestamos/${p.id}/devolver`, { renglones: [{ detalle_id: p.renglones[0].id, cantidad: 1 }] });
+    assert.equal((await norte.del(`/api/clientes/${sol}`)).status, 400, 'todavía falta una');
+    const pago = await norte.post('/api/ventas', {
+      partidas: [{ producto_id: ibu, cantidad: 1, prestamo_detalle_id: p.renglones[0].id, precio_manual: 12 }], forma_pago: 'efectivo', pago: 20,
+    });
+    assert.equal(pago.status, 200, JSON.stringify(pago.body));
+    assert.equal((await norte.del(`/api/clientes/${sol}`)).status, 200, 'ya no debe nada');
+    assert.equal(await enLista(), undefined);
+    // Si se cancela la venta con la que pagó, vuelve a deber el producto y tiene que verse en la lista
+    assert.equal((await norte.post(`/api/ventas/${pago.body.ventaId}/cancelar`, { motivo: 'Se equivocó' })).status, 200);
+    assert.equal((await enLista())?.prestamos_pendientes, 1);
+    assert.equal((await norte.del(`/api/clientes/${sol}`)).status, 400);
   });
 });

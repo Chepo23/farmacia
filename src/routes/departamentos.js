@@ -3,7 +3,7 @@
 const express = require('express');
 const db = require('../db');
 const { requiereAdmin } = require('../auth');
-const { modoCentral, centralDisponible, consultar, sb, manejar } = require('../central');
+const { modoCentral, centralDisponible, consultar, leer, sb, manejar } = require('../central');
 
 const router = express.Router();
 
@@ -21,7 +21,7 @@ function locales() {
 router.get('/', manejar(async (req, res) => {
   if (!modoCentral() || !centralDisponible()) return res.json(locales());
   try {
-    const { data } = await consultar(sb().from('departamentos').select('id,nombre,activo').order('nombre'));
+    const { data } = await leer(sb().from('departamentos').select('id,nombre,activo').order('nombre'));
     db.transaction(() => {
       for (const departamento of data || []) {
         // Un departamento local con el mismo nombre pero otro id se reemplaza por el de la central

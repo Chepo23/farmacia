@@ -6,6 +6,8 @@ const { modoCentral, manejar } = require('../central');
 
 const router = express.Router();
 
+// Una devolución es una venta en negativo: resta lo vendido, pero no cuenta como otra venta
+const NUM_VENTAS = 'COALESCE(SUM(v.devolucion_de IS NULL), 0)';
 const redondear = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const esFecha = (texto) => /^\d{4}-\d{2}-\d{2}$/.test(texto || '');
 
@@ -44,7 +46,8 @@ router.get('/ventas', manejar(async (req, res) => {
 
   const resumen = db
     .prepare(
-      `SELECT COUNT(*) AS num_ventas, COALESCE(SUM(v.total), 0) AS total_vendido,
+      `SELECT ${NUM_VENTAS} AS num_ventas, COALESCE(SUM(v.total), 0) AS total_vendido,
+         COUNT(v.devolucion_de) AS num_devoluciones, COALESCE(-SUM(CASE WHEN v.devolucion_de IS NOT NULL THEN v.total END), 0) AS total_devoluciones,
          COALESCE(SUM(CASE WHEN v.forma_pago = 'efectivo' THEN v.total
                            WHEN v.forma_pago = 'mixto' THEN v.pago_efectivo END), 0) AS efectivo,
          COALESCE(SUM(CASE WHEN v.forma_pago = 'dolar' THEN v.total END), 0) AS dolares,
@@ -71,17 +74,17 @@ router.get('/ventas', manejar(async (req, res) => {
   const abonos = db
     .prepare(
       `SELECT COUNT(*) AS num, COALESCE(SUM(a.monto), 0) AS total FROM abonos a
-       WHERE date(a.fecha) BETWEEN @desde AND @hasta ${sucursalId ? 'AND a.sucursal_id = @sucursalId' : ''}`
+       WHERE a.cancelado = 0 AND date(a.fecha) BETWEEN @desde AND @hasta ${sucursalId ? 'AND a.sucursal_id = @sucursalId' : ''}`
     )
     .get(params);
 
   const porDia = db
-    .prepare(`SELECT date(v.fecha) AS dia, COUNT(*) AS num_ventas, SUM(v.total) AS total ${activas} GROUP BY date(v.fecha) ORDER BY dia`)
+    .prepare(`SELECT date(v.fecha) AS dia, ${NUM_VENTAS} AS num_ventas, SUM(v.total) AS total ${activas} GROUP BY date(v.fecha) ORDER BY dia`)
     .all(params);
 
   const porSucursal = db
     .prepare(
-      `SELECT s.nombre AS sucursal, COUNT(*) AS num_ventas, SUM(v.total) AS total
+      `SELECT s.nombre AS sucursal, ${NUM_VENTAS} AS num_ventas, SUM(v.total) AS total
        FROM ventas v JOIN sucursales s ON s.id = v.sucursal_id
        WHERE date(v.fecha) BETWEEN @desde AND @hasta AND v.cancelada = 0 ${filtroSucursal}
        GROUP BY v.sucursal_id ORDER BY total DESC`
@@ -90,7 +93,7 @@ router.get('/ventas', manejar(async (req, res) => {
 
   const porCajero = db
     .prepare(
-      `SELECT u.nombre AS cajero, COUNT(*) AS num_ventas, SUM(v.total) AS total
+      `SELECT u.nombre AS cajero, ${NUM_VENTAS} AS num_ventas, SUM(v.total) AS total
        FROM ventas v JOIN usuarios u ON u.id = v.usuario_id
        WHERE date(v.fecha) BETWEEN @desde AND @hasta AND v.cancelada = 0 ${filtroSucursal}
        GROUP BY v.usuario_id ORDER BY total DESC`
@@ -98,7 +101,7 @@ router.get('/ventas', manejar(async (req, res) => {
     .all(params);
 
   const porFormaPago = db
-    .prepare(`SELECT v.forma_pago, COUNT(*) AS num_ventas, SUM(v.total) AS total ${activas} GROUP BY v.forma_pago ORDER BY total DESC`)
+    .prepare(`SELECT v.forma_pago, ${NUM_VENTAS} AS num_ventas, SUM(v.total) AS total ${activas} GROUP BY v.forma_pago ORDER BY total DESC`)
     .all(params);
 
   const porDepartamento = db
@@ -122,6 +125,7 @@ router.get('/ventas', manejar(async (req, res) => {
        FROM venta_detalle d JOIN ventas v ON v.id = d.venta_id
        WHERE date(v.fecha) BETWEEN @desde AND @hasta AND v.cancelada = 0 ${filtroSucursal}
        GROUP BY CASE WHEN d.producto_id = 0 THEN 'c:' || d.descripcion ELSE 'p:' || d.producto_id END
+       HAVING SUM(d.cantidad) > 0.0005
        ORDER BY cantidad DESC LIMIT 20`
     )
     .all(params);
@@ -143,6 +147,7 @@ router.get('/ventas', manejar(async (req, res) => {
     ticket_promedio: resumen.num_ventas ? redondear(resumen.total_vendido / resumen.num_ventas) : 0,
     abonos: { num: abonos.num, total: redondear(abonos.total) },
     canceladas: { num: canceladas.num, total: redondear(canceladas.total) },
+    devoluciones: { num: resumen.num_devoluciones, total: redondear(resumen.total_devoluciones) },
     por_dia: dinero(porDia),
     por_sucursal: dinero(porSucursal),
     por_cajero: dinero(porCajero),

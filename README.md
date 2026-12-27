@@ -26,32 +26,41 @@ Usuario inicial: **admin** / contraseña: **admin**
 
 - **Venta (F2)** — pantalla principal. Escanea el código de barras o escribe y presiona Enter.
   - `3*código` agrega 3 piezas de golpe.
-  - **F3** busca producto por nombre, **F12** cobra, **F4** cancela la venta (pregunta antes), **Supr** quita el renglón,
-    **F11** precio de mayoreo, **Ins** artículo común (algo que no está en el catálogo).
+  - **F3** busca producto por nombre (con o sin acentos y con las palabras en cualquier orden), **F12** cobra, **F4**
+    cancela la venta (pregunta antes), **Supr** quita el renglón, **F11** precio de mayoreo, **Ins** artículo común (algo
+    que no está en el catálogo).
   - **Doble clic en el precio**: cambiarlo solo en esa venta (o un % de descuento), nunca abajo del costo;
-    queda en el registro de cambios para el jefe.
+    queda en el registro de cambios para el jefe. Un producto sin precio no se cobra en $0 sin preguntar.
   - **Cóctel (F10)**: las ampolletas, la jeringa y la aguja que se usaron se cobran juntas al precio del
     cóctel; el inventario descuenta exactamente eso. Lo que llega en caja y se vende suelto se cobra
     suelto o con **Vender caja** (precio de la caja completa). Guía: [docs/inyecciones.md](docs/inyecciones.md).
-  - El precio de mayoreo se aplica solo al llegar a la cantidad de mayoreo del producto.
+  - El precio de mayoreo se aplica solo al llegar a la cantidad de mayoreo del producto. Ni el mayoreo ni un cóctel se
+    cobran abajo del costo.
+  - Si el sistema dice que no hay pero el producto está en la mano, se avisa y **sí se vende**: la existencia queda en
+    negativo y al jefe le sale una alerta para que se cuente.
   - Cobro en efectivo (calcula cambio), dólares (con el tipo de cambio de la apertura), tarjeta,
     mixto (efectivo + tarjeta) o crédito a clientes autorizados.
   - Ticket para impresora térmica (80, 58 mm u otro ancho, por computadora): logo, folio, artículos, ahorro por mayoreo,
     total con letra, forma de pago y firma en ventas a crédito.
-  - **Ventas del día**: consultar, reimprimir y **cancelar** ventas del turno (con motivo); la mercancía
-    regresa al inventario y, si fue a crédito, se quita de la cuenta del cliente.
+  - **Ventas del día**: consultar, reimprimir (el ticket dice **COPIA**) y **cancelar** ventas del turno (con motivo); la
+    mercancía regresa al inventario, su cotización vuelve a quedar por cobrar y, si fue a crédito, se quita de la cuenta
+    del cliente. **Devolver productos** regresa uno o varios, también de una venta de otro día: el dinero sale de la caja
+    de hoy (o se descuenta de lo que debe el cliente) y el corte de aquel día no cambia.
 - **Productos (F5)** — catálogo con precios de costo/venta/mayoreo (y de caja completa para lo que se vende
   suelto), cócteles de inyección y la existencia en todas las sucursales.
   Entradas, salidas (merma), ajustes por conteo físico, mínimos, alerta de bajo mínimo e **Historial**
   (kardex) de cada producto con la existencia que quedó después de cada movimiento.
-- **Clientes (F6)** — crédito/fiado con límite. Estado de cuenta con saldo acumulado (en hoja carta o en
-  ticket) y abonos en efectivo o tarjeta con comprobante impreso. Un abono no puede ser mayor a lo que se debe.
+- **Clientes (F6)** — crédito/fiado con límite, que solo da un administrador. Estado de cuenta con saldo acumulado (en hoja carta o en
+  ticket) y abonos en efectivo o tarjeta con comprobante impreso. Un abono no puede ser mayor a lo que se debe;
+  uno equivocado lo cancela un administrador, con el motivo.
   **Préstamos** de medicamento (por ejemplo, a farmacias que no son del jefe): sale del inventario, vuelve
   al regresarlo, o se cobra en la caja (a costo, al contado o a crédito) sin volver a sacarlo.
 - **Corte (F7)** — corte de caja del turno. Efectivo esperado = fondo + ventas en efectivo + abonos en
-  efectivo + entradas − salidas − cambio en pesos de las ventas en dólares. Se captura el efectivo
+  efectivo + entradas − salidas − devoluciones − cambio en pesos de las ventas en dólares. Se captura el efectivo
   contado y los dólares contados, se ve el sobrante/faltante y se imprime el ticket del corte.
-  Entradas y salidas de efectivo (pago a proveedor, retiro, morralla) quedan registradas.
+  Entradas y salidas de efectivo (pago a proveedor, retiro, morralla) quedan registradas. El fondo o el tipo de
+  cambio con que se abrió la caja se pueden **corregir** aquí; queda en el registro de cambios para el jefe.
+  Si un turno de otro día se quedó sin corte, se pregunta qué hacer con él antes de cobrar.
 - **Reportes (F8)** — total vendido, ganancia, ticket promedio, por día, sucursal, cajero, forma de pago
   y departamento, más vendidos, abonos cobrados y canceladas. Inventario: unidades, agotados, bajo
   mínimo y valor a costo y a precio de venta.
@@ -95,9 +104,10 @@ leen y mueven existencias con el mismo módulo, `src/inventario.js`.
 - **Sin Supabase (modo local):** un solo servidor y una base SQLite; todas las sucursales entran por el navegador.
 - **Con Supabase (modo central):** cada farmacia tiene su servidor y su SQLite, y la central (Supabase)
   es la autoridad de catálogo, existencias, apoyos y pedidos. Cada movimiento se aplica en la central
-  de forma atómica (dos cajas no pueden vender la misma última pieza).
-- **Sin internet se sigue vendiendo:** el descuento queda en una cola y se sube solo al volver la
-  conexión. La barra superior indica *En línea*, *Sin conexión* o cuántos movimientos faltan por subir.
+  de forma atómica: si dos cajas venden a la vez la última pieza, a la segunda se le avisa y se le pregunta.
+- **Sin internet se sigue vendiendo** (también si la central contesta con errores: mantenimiento, límite
+  del plan o llave cambiada): el descuento queda en una cola y se sube solo al volver la conexión. La
+  barra superior indica *En línea*, qué está fallando o cuántos movimientos faltan por subir.
   Entradas, ajustes y apoyos necesitan conexión, para que nadie trabaje con existencias viejas.
 - Las ventas, clientes, abonos y cortes de cada farmacia se guardan en su propia computadora (para
   vender sin internet) y se suben solos a la central unos segundos después, para que el jefe vea todas

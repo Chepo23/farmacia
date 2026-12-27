@@ -36,13 +36,14 @@ const esAdminCentral = (u) => Boolean(u) && u.rol === 'admin' && Number(u.es_cen
 // Las ventas tienen su tipo; lo demás se reconoce por la nota que escribe cada operación.
 const CLASES = [
   { clase: 'cancelacion', prefijos: ['Cancelación de la venta'] },
+  { clase: 'devolucion', prefijos: ['Devolución de la venta'] },
   { clase: 'apoyo', prefijos: ['Apoyo folio', 'Cancelación del apoyo'] },
   { clase: 'conteo', prefijos: ['Conteo físico', 'Inventario del día', 'Inventario de la mañana', 'Inventario de la tarde', 'Inventario completo'] },
   { clase: 'recepcion', prefijos: ['Recepción de mercancía'] },
   { clase: 'alta', prefijos: ['Existencia inicial'] },
   { clase: 'prestamo', prefijos: ['Préstamo P-', 'Devolución del préstamo P-'] },
 ];
-export const TIPOS_MOVIMIENTO = ['venta', 'entrada', 'salida', 'ajuste', 'apoyo', 'conteo', 'cancelacion', 'recepcion', 'alta', 'prestamo'];
+export const TIPOS_MOVIMIENTO = ['venta', 'entrada', 'salida', 'ajuste', 'apoyo', 'conteo', 'cancelacion', 'devolucion', 'recepcion', 'alta', 'prestamo'];
 
 export function claseDeMovimiento(tipo, nota) {
   if (tipo === 'venta') return 'venta';
@@ -70,6 +71,7 @@ export const TIPOS_CAMBIO = {
   sucursal_baja: 'Baja de sucursal',
   venta_cancelada: 'Venta cancelada',
   corte: 'Corte de caja',
+  apertura_corregida: 'Apertura de caja corregida',
   efectivo_salida: 'Salida de efectivo',
   efectivo_entrada: 'Entrada de efectivo',
   apoyo_enviado: 'Apoyo enviado',
@@ -86,13 +88,19 @@ export const TIPOS_CAMBIO = {
   existencia_carga: 'Carga de existencias',
   inventario_revisado: 'Revisión semanal del inventario',
   precio_en_venta: 'Precio cambiado en una venta',
+  venta_en_cero: 'Producto vendido en $0',
+  venta_sin_existencia: 'Vendido sin existencia en el sistema',
+  devolucion: 'Devolución de un producto',
+  abono_cancelado: 'Abono cancelado',
+  credito_cliente: 'Crédito de un cliente',
   prestamo: 'Préstamo a otra farmacia',
   prestamo_devuelto: 'Devolución de un préstamo',
 };
 export const GRUPOS_CAMBIO = {
   productos: ['producto_alta', 'producto_cambio', 'producto_baja'],
   usuarios: ['usuario_alta', 'usuario_cambio', 'usuario_baja', 'sucursal_alta', 'sucursal_cambio', 'sucursal_baja'],
-  caja: ['venta_cancelada', 'corte', 'efectivo_salida', 'efectivo_entrada', 'precio_en_venta'],
+  caja: ['venta_cancelada', 'corte', 'apertura_corregida', 'efectivo_salida', 'efectivo_entrada', 'precio_en_venta', 'venta_en_cero',
+    'venta_sin_existencia', 'devolucion', 'abono_cancelado', 'credito_cliente'],
   apoyos: ['apoyo_enviado', 'apoyo_recibido', 'apoyo_cancelado', 'prestamo', 'prestamo_devuelto'],
   cotizaciones: ['cotizacion_creada', 'cotizacion_cancelada'],
   conteos: ['conteo_terminado', 'conteo_autorizado', 'conteo_config', 'conteo_lista', 'conteo_completo', 'conteo_importante', 'existencia_carga', 'inventario_revisado'],

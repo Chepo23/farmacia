@@ -79,8 +79,10 @@ para el jefe, que además tiene **Resumen** y **Registro de cambios**:
 - **Revisión semanal**: la hoja de la semana (ver abajo).
 - **Registro de cambios**: por fechas, sucursal, persona y tipo (por ejemplo, *solo alertas*).
 
-**Alertas**: venta cancelada, corte con faltante, cambio de precio, precio rebajado en una venta,
-apoyo que llegó con diferencias o cancelado ya enviado, cambio de rol de un usuario e inventario en el
+**Alertas**: venta cancelada, corte con faltante (en pesos o en dólares), fondo de la caja corregido después de abrirla,
+cambio de precio, precio rebajado en una venta, producto vendido sin precio (en $0 o con el que le puso el cajero),
+producto vendido sin existencia en el sistema, devolución de un producto, abono cancelado, crédito nuevo o más alto para un cliente, apoyo
+que llegó con diferencias o cancelado ya enviado, cambio de rol de un usuario e inventario en el
 que faltó algo.
 
 ---
@@ -177,6 +179,20 @@ momento y quedan en Movimientos.
   costo** (con **A costo** se pone el costo de un toque). El precio del producto no cambia. Cada venta
   con precio cambiado queda en el **registro de cambios** (quién, qué producto, de cuánto a cuánto) y,
   si fue rebaja, como **alerta**; el corte dice cuánto se descontó en el turno.
+- **Producto sin precio**: la caja no lo cobra en $0 sin preguntar. El cajero le pone precio en esa venta o confirma que
+  no se cobra, y sale como **alerta**: es un producto al que hay que ponerle su precio en el catálogo.
+- **Mayoreo y cócteles**: tampoco se cobran abajo del costo. Si el mayoreo de un producto quedó abajo de su costo, se
+  cobra el precio normal hasta que se corrija en el catálogo. El precio normal de un producto y el de una cotización sí
+  se respetan aunque estén abajo del costo.
+- **Vendido sin existencia**: si el cajero tiene el producto en la mano y el sistema dice que no hay, lo puede vender. Sale
+  como **alerta** (cuánto había y cuánto se vendió) y el producto aparece en *Existencia negativa* hasta que se cuente.
+- **Devoluciones**: se pueden regresar uno o varios productos de una venta, también de otro día, con su motivo. El dinero
+  sale en efectivo de la caja de ese momento; si la venta fue a crédito, se descuenta de lo que debe el cliente. El corte
+  de aquel día no cambia: la devolución se resta en el corte y en los reportes del día en que se hizo.
+- **Crédito**: autorizarlo y poner el límite solo lo puede hacer un administrador (los cajeros sí registran clientes). Los
+  clientes están en la computadora de su farmacia, así que se hace ahí, entrando con la cuenta de administrador.
+- **Abono equivocado**: un administrador lo cancela en el **Estado de cuenta** del cliente, con el motivo. Si ya había
+  entrado a un corte, pregunta si el dinero sí se había recibido, para sacarlo de la caja de ese momento.
 - **Préstamos**: a las farmacias que no son del jefe se les da de alta como **clientes** (con crédito
   si se les fía). En **Clientes → Préstamos** se registra lo que se llevan prestado (sale del
   inventario); **Regresaron** lo vuelve a meter; **Lo van a pagar** lo pasa a la caja a costo (doble
