@@ -59,6 +59,7 @@ const PREFIJOS_CLASE = {
   apoyo: ['Apoyo folio', 'Cancelación del apoyo'],
   conteo: ['Conteo físico', 'Inventario del día', 'Inventario de la mañana', 'Inventario de la tarde', 'Inventario completo'],
   cancelacion: ['Cancelación de la venta'],
+  devolucion: ['Devolución de la venta'],
   recepcion: ['Recepción de mercancía'],
   alta: ['Existencia inicial'],
   prestamo: ['Préstamo P-', 'Devolución del préstamo P-'],

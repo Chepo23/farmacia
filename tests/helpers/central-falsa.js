@@ -16,6 +16,7 @@
  *   const puerta = await central.otraPuerta() -> { url, simularCaida(true|false) }: para dejar sin internet a una sola
  *                             computadora mientras las demás y los celulares siguen entrando
  *   central.adelantarReloj(ms) -> la hora que dice en sus respuestas (como si el reloj de las computadoras estuviera mal)
+ *   iniciarCentralFalsa({ sinTablas: ['configuracion'] }) -> una central que todavía no tiene esas tablas (contesta PGRST205)
  *   await central.cerrar()
  *
  * Soporta lo que usa la app: select de columnas (y de un dato de una columna jsonb: alias:columna->dato), filtros eq/neq/gt/gte/lt/lte/like/ilike/in/is,
@@ -233,6 +234,9 @@ CREATE TABLE gastos (
   cancelado INTEGER NOT NULL DEFAULT 0, cancelado_por INTEGER, cancelado_fecha TEXT, motivo_cancelacion TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
   CONSTRAINT gastos_clave_key UNIQUE (clave));
+CREATE TABLE configuracion (
+  clave TEXT PRIMARY KEY, valor TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')));
 `;
 
 // Columnas booleanas (SQLite guarda 0/1; PostgREST responde true/false)
@@ -481,7 +485,7 @@ function resultadoPorMes({ p_desde: desde, p_zona: zona = 'America/Hermosillo' }
     .map((g) => ({ ...g, ventas: Math.round(g.ventas * 100) / 100, costo: Math.round(g.costo * 100) / 100, gastos: Math.round(g.gastos * 100) / 100 }));
 }
 
-function iniciarCentralFalsa({ dbPath = null, rpc: rpcPropias = {} } = {}) {
+function iniciarCentralFalsa({ dbPath = null, rpc: rpcPropias = {}, sinTablas = [] } = {}) {
   const rpc = { recomendaciones_datos: recomendacionesDatos, resultado_por_mes: resultadoPorMes, ...rpcPropias };
   const dir = dbPath ? null : crearDirTemporal('central');
   const archivo = dbPath || path.join(dir, 'central.db');
@@ -491,6 +495,8 @@ function iniciarCentralFalsa({ dbPath = null, rpc: rpcPropias = {} } = {}) {
   db.exec(ESQUEMA);
   const columnasDe = (tabla) => db.prepare(`PRAGMA table_info("${tabla}")`).all().map((c) => c.name);
   const tablas = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((t) => t.name));
+  // Como una central a la que todavía no se le agregan las tablas nuevas
+  for (const tabla of sinTablas) tablas.delete(tabla);
 
   let caida = false;
   let colgada = false;

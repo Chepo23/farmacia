@@ -48,10 +48,19 @@ async function cargarProductos() {
   const departamento = document.getElementById('filtro-departamento').value;
   cargarDepartamentosFiltro();
   try {
-    Productos.lista = await api(`/api/productos?q=${encodeURIComponent(q)}${departamento ? `&departamento=${encodeURIComponent(departamento)}` : ''}`);
+    const r = await api(`/api/productos?con_total=1&q=${encodeURIComponent(q)}${departamento ? `&departamento=${encodeURIComponent(departamento)}` : ''}`);
+    Productos.lista = r.productos;
+    Productos.total = r.total;
   } catch (err) {
     aviso(err.message, 'error');
     return;
+  }
+  // La lista trae hasta 300: si hay más, se dice cuántos y cómo llegar a los demás
+  const avisoTotal = document.getElementById('productos-aviso-total');
+  if (avisoTotal) {
+    const faltan = Productos.total > Productos.lista.length;
+    avisoTotal.hidden = !faltan;
+    if (faltan) avisoTotal.textContent = `Se muestran ${Productos.lista.length.toLocaleString('es-MX')} de ${Productos.total.toLocaleString('es-MX')}: escribe en la búsqueda o elige un departamento para ver los demás.`;
   }
   // Lo seleccionado que ya no aparece (otra búsqueda) deja de estar seleccionado
   const visibles = new Set(Productos.lista.map((p) => p.id));
@@ -413,6 +422,14 @@ document.getElementById('buscar-productos').addEventListener('input', () => {
 });
 document.getElementById('filtro-departamento').addEventListener('change', cargarProductos);
 
+// Lo que todavía hay del producto en las farmacias, para decirlo antes de darlo de baja ('' si no queda nada)
+function piezasQueQuedan(p) {
+  const con = (p.existencias || []).filter((e) => Number(e.existencia) > 0);
+  if (!con.length) return '';
+  const total = con.reduce((s, e) => s + Number(e.existencia), 0);
+  return ` Todavía hay ${total} pieza(s) (${con.map((e) => `${e.sucursal} ${e.existencia}`).join(', ')}): ya no se podrán vender ni contar. Si son reales, primero haz la salida o la merma.`;
+}
+
 // Selección para dar de baja varios a la vez (limpiar el catálogo)
 document.getElementById('seccion-productos').addEventListener('change', (e) => {
   if (e.target.id === 'seleccionar-productos') {
@@ -442,9 +459,11 @@ document.getElementById('boton-baja-seleccion').addEventListener('click', async 
   if (!puedeDarDeBaja() || !Productos.seleccion.size) return;
   const elegidos = Productos.lista.filter((p) => Productos.seleccion.has(p.id));
   const nombres = elegidos.slice(0, 5).map((p) => `"${p.descripcion}"`).join(', ');
+  const conPiezas = elegidos.filter((p) => piezasQueQuedan(p)).length;
   const confirmado = await confirmar({
     titulo: `Dar de baja ${elegidos.length} producto(s)`,
-    mensaje: `${nombres}${elegidos.length > 5 ? ` y ${elegidos.length - 5} más` : ''}. Dejan de aparecer para vender en todas las farmacias; sus ventas y movimientos se conservan.`,
+    mensaje: `${nombres}${elegidos.length > 5 ? ` y ${elegidos.length - 5} más` : ''}. Dejan de aparecer para vender en todas las farmacias; sus ventas y movimientos se conservan.`
+      + (conPiezas ? ` Ojo: ${conPiezas} de ellos todavía tienen piezas; si son reales, primero haz la salida o la merma.` : ''),
     boton: `Dar de baja ${elegidos.length}`,
     botonNo: 'No, regresar',
     enfocarNo: true,
@@ -484,9 +503,10 @@ document.getElementById('cuerpo-productos').addEventListener('click', async (e) 
   if (boton.dataset.accion === 'kardex') mostrarKardex(producto);
   if (boton.dataset.accion === 'eliminar') {
     if (!puedeDarDeBaja()) return;
+    const quedan = piezasQueQuedan(producto);
     const confirmado = await confirmar({
       titulo: 'Dar de baja el producto',
-      mensaje: `¿Dar de baja "${producto.descripcion}"? Deja de aparecer para vender; sus ventas y movimientos se conservan.`,
+      mensaje: `¿Dar de baja "${producto.descripcion}"? Deja de aparecer para vender; sus ventas y movimientos se conservan.${quedan}`,
       boton: 'Dar de baja',
       peligro: true,
     });

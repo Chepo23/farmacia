@@ -11,6 +11,8 @@ const {
   codigoEnPiezas, describirCambiosProducto, preciosDudosos, cambiaronPrecios, juntarCambiosProducto, textoConflicto,
 } = require('../../supabase/functions/movil/supervision.mjs');
 
+const claveTexto = (texto) => String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
 // Un precio que parece error (en $0, abajo del costo, mayoreo que no es más barato…) no se guarda sin que lo confirmen
 function revisarPrecios(datos, body) {
   const avisos = preciosDudosos(datos);
@@ -91,6 +93,11 @@ router.get('/cocteles', manejar(async (req, res) => {
 router.get('/', manejar(async (req, res) => {
   const { conStock, fuente } = await listar(req, 300);
   res.set('X-Fuente-Inventario', fuente);
+  // ?con_total=1: también cuántos hay en total (la lista trae hasta 300)
+  if (req.query.con_total === '1' && req.query.ids === undefined) {
+    const total = catalogo.contar({ q: req.query.q || '', departamento: req.query.departamento || '' });
+    return res.json({ productos: conStock, total: Math.max(total, conStock.length) });
+  }
   res.json(conStock);
 }));
 
@@ -203,6 +210,15 @@ router.post('/', manejar(async (req, res) => {
   }
   const dudoso = revisarPrecios(datos, req.body);
   if (dudoso) return res.status(409).json(dudoso);
+  // Sin código de barras, el nombre es lo único que lo distingue: no se repite (sin importar mayúsculas ni acentos)
+  if (!datos.codigo_barras) {
+    const clave = claveTexto(datos.descripcion);
+    const igual = db.prepare("SELECT id, descripcion FROM productos WHERE activo = 1 AND id <> 0 AND (codigo_barras IS NULL OR codigo_barras = '')")
+      .all().find((p) => claveTexto(p.descripcion) === clave);
+    if (igual) {
+      return res.status(400).json({ error: `Ya existe "${igual.descripcion}" sin código de barras: usa ese, o ponle su código a este`, codigo: 'PRODUCTO_REPETIDO' });
+    }
+  }
   const sucursalId = sucursalPermitida(req, req.body?.sucursal_id);
   const existenciaInicial = req.body?.existencia_inicial === '' || req.body?.existencia_inicial == null
     ? 0 : Number(req.body.existencia_inicial);

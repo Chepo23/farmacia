@@ -59,6 +59,8 @@ const TABLAS = [
   { tabla: 'ventas', modo: 'recientes', fecha: 'updated_at' },
   { tabla: 'abonos', modo: 'recientes', fecha: 'fecha' },
   { tabla: 'cortes', modo: 'recientes', fecha: 'fecha' },
+  { tabla: 'gastos', modo: 'recientes', fecha: 'updated_at' },
+  { tabla: 'configuracion', modo: 'completa', llave: ['clave'] },
   { tabla: 'venta_detalle', modo: 'hijos', padre: 'ventas', columna: 'venta_id' },
   { tabla: 'conteo_detalle', modo: 'hijos', padre: 'conteos', columna: 'conteo_id' },
   { tabla: 'apoyo_detalle', modo: 'hijos', padre: 'apoyos', columna: 'apoyo_id' },

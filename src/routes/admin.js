@@ -204,7 +204,10 @@ router.get('/usuarios', requiereAdmin, manejar(async (req, res) => {
 function validarUsuario(body, { nuevo }) {
   const nombre = String(body.nombre || '').trim();
   const usuario = String(body.usuario || '').trim().toLowerCase();
-  const password = String(body.password || '').trim();
+  // La contraseña va tal cual: si se recortara, la persona no podría entrar con la que escribió (el inicio de sesión
+  // no recorta). Una con espacios al principio o al final casi siempre es un error de dedo.
+  const password = String(body.password ?? '');
+  if (password !== password.trim()) return { error: 'La contraseña no puede empezar ni terminar con espacios' };
   if (!nombre || !usuario) return { error: 'Nombre y usuario son obligatorios' };
   if (!/^[a-z0-9._-]{3,30}$/.test(usuario)) {
     return { error: 'El usuario debe tener de 3 a 30 letras o números, sin espacios ni acentos' };

@@ -40,8 +40,11 @@ const Escaner = (() => {
     el.linterna.addEventListener('click', alternarLinterna);
     el.camara.addEventListener('click', cambiarCamara);
     el.teclear.addEventListener('click', () => {
+      // cerrar() borra las opciones: lo de "Escribir" se guarda antes (y el cursor se pone en el mismo toque, así el
+      // iPhone abre el teclado)
+      const alTeclear = opciones && opciones.alTeclear;
       cerrar();
-      if (opciones && opciones.alTeclear) opciones.alTeclear();
+      if (alTeclear) alTeclear();
     });
   }
 

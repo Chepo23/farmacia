@@ -4,8 +4,8 @@
 // - Registro de cambios: precios, altas, usuarios, cancelaciones, cortes, salidas de efectivo...
 // - Inventario de todas las sucursales: valor, bajo mínimo, agotados, negativos y sin movimiento.
 // - Inventario del día: cada día se arma una lista corta por sucursal, se cuenta con el celular sin
-//   ver lo que dice el sistema, lo que no cuadra se recuenta una vez y lleva motivo, y un jefe
-//   (nunca quien contó) autoriza el ajuste. Se respetan las ventas hechas mientras se cuenta.
+//   ver lo que dice el sistema, lo que no cuadra se recuenta una vez y lleva motivo; al terminar, la
+//   existencia queda en lo que se contó (el jefe lo revisa cada semana). Se respetan las ventas hechas mientras se cuenta.
 //
 // Como el resto de la función, no depende de Deno ni de Node: recibe el cliente de Supabase ya creado.
 
@@ -1397,6 +1397,15 @@ export function crearSupervision({
         valor_semana: r2(celdas.reduce((t, x) => t + (Number(x.valor) || 0), 0)),
       };
     });
+    // Desde cuándo tiene lista esta farmacia (su primer conteo o el primer producto de su lista): un turno sin conteo
+    // antes de eso no es que no se hiciera, no había nada que contar ('sin_lista', no cuenta como turno sin hacer)
+    const [{ data: primerConteo }, { data: primerEnLista }] = await Promise.all([
+      consultar(sb().from('conteos').select('fecha').eq('sucursal_id', Number(sucursal.id)).gt('productos', 0).neq('turno', 'completo').order('fecha').limit(1)),
+      consultar(sb().from('conteo_lista').select('agregado').eq('sucursal_id', Number(sucursal.id)).order('agregado').limit(1)),
+    ]);
+    const tieneLista = Boolean(primerEnLista && primerEnLista.length);
+    const listaDesde = [primerConteo && primerConteo[0] && primerConteo[0].fecha, tieneLista ? diaDe(new Date(primerEnLista[0].agregado)) : null]
+      .filter(Boolean).sort()[0] || null;
     // Los dos turnos de cada día: cuáles se hicieron y cuáles no
     const ahora = horaDe();
     const turnos = [];
@@ -1406,7 +1415,10 @@ export function crearSupervision({
         const hecho = conteos.find((x) => x.fecha === dia && x.turno === turno && x.contados > 0);
         let estado = 'por_venir';
         if (hecho) estado = 'hecho';
-        else if (dia < hoy || (dia === hoy && turno === 'manana' && ahora >= hora_tarde)) estado = 'no_se_hizo';
+        else if (dia < hoy || (dia === hoy && turno === 'manana' && ahora >= hora_tarde)) {
+          const huboConteo = conteos.some((x) => x.fecha === dia && x.turno === turno);
+          estado = !huboConteo && (!listaDesde || dia < listaDesde) ? 'sin_lista' : 'no_se_hizo';
+        }
         else if (dia === hoy) estado = 'pendiente';
         turnos.push({ fecha: dia, turno, titulo: TURNOS[turno], estado, conteo_id: hecho ? hecho.id : null });
       }

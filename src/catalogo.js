@@ -459,8 +459,20 @@ async function cocteles() {
     .map(normalizar);
 }
 
+// Cuántos productos hay con esos filtros, de la copia de esta computadora (para decir "300 de 1,073")
+function contar({ q = '', departamento = '' } = {}) {
+  const texto = String(q || '').trim();
+  const depto = String(departamento || '').trim();
+  if (!texto) {
+    return db.prepare(`SELECT COUNT(*) AS n FROM productos WHERE id <> ${ID_ARTICULO_COMUN} AND activo = 1 ${depto ? 'AND departamento = ?' : ''}`)
+      .get(...(depto ? [depto] : [])).n;
+  }
+  return buscarLocal(texto, 100000, false, depto).length;
+}
+
 module.exports = {
   ID_ARTICULO_COMUN,
+  contar,
   cocteles,
   normalizar,
   guardarLocal,

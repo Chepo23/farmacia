@@ -396,14 +396,14 @@ function pintarSemana() {
   const h = M.jefe.semana;
   const t = h.totales;
   $('mas-subtitulo').textContent = `${h.sucursal}: ${diaSemana(h.desde)} al ${diaSemana(h.hasta)}`;
-  const esperados = h.turnos.filter((x) => x.estado !== 'por_venir' && x.estado !== 'pendiente').length;
+  const esperados = h.turnos.filter((x) => !['por_venir', 'pendiente', 'sin_lista'].includes(x.estado)).length;
   const sinHacer = h.turnos.filter((x) => x.estado === 'no_se_hizo');
   const tarjetas = [];
   for (let i = 0; i < 7; i += 1) {
     const dia = sumarDiasTexto(h.desde, i);
     const delDia = [
       ...['manana', 'tarde'].map((turno) => ({ turno, t: h.turnos.find((x) => x.fecha === dia && x.turno === turno) }))
-        .filter((x) => x.t && x.t.estado !== 'por_venir')
+        .filter((x) => x.t && x.t.estado !== 'por_venir' && x.t.estado !== 'sin_lista') // sin lista no había nada que contar
         .map((x) => ({ turno: x.turno, estado: x.t.estado, conteo: h.conteos.find((c) => c.fecha === dia && c.turno === x.turno) || null })),
       ...h.conteos.filter((c) => c.fecha === dia && !['manana', 'tarde'].includes(c.turno)).map((c) => ({ turno: c.turno, estado: 'hecho', conteo: c })),
     ];

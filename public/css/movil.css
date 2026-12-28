@@ -50,6 +50,8 @@ button { cursor: pointer; }
 .m-titulo { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .m-titulo b { font-family: 'Nunito', sans-serif; font-weight: 900; font-size: 18px; letter-spacing: .3px; }
 .m-sucursal, .m-sucursal-texto { font-size: 12.5px; color: rgba(255, 255, 255, 0.9); }
+/* El iPhone acerca la pantalla al tocar una lista o un campo con letra menor a 16 px */
+.m-sucursal { font-size: 16px; }
 .m-sucursal {
   background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.3); color: #fff;
   border-radius: 8px; padding: 4px 8px; min-height: 32px; max-width: 100%;
@@ -444,7 +446,7 @@ body.sin-vincular .m-nav, body.sin-vincular .m-instalar-aviso, body.sin-vincular
 .m-filtros { display: flex; flex-wrap: wrap; gap: 8px; }
 .m-filtros select {
   flex: 1 1 140px; min-width: 0; height: 44px; border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 0 10px;
-  font-size: 14.5px; font-weight: 700; color: var(--text);
+  font-size: 16px; font-weight: 700; color: var(--text); /* 16 px: el iPhone no acerca la pantalla al tocarla */
 }
 .m-filtros select[hidden] { display: none; }
 .m-filtros select:first-child { flex: 0 1 132px; }

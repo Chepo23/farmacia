@@ -237,6 +237,7 @@ function formularioDepartamento() {
 }
 
 // ---------- Datos del ticket ----------
+const CAMPOS_COMPARTIDOS = ['cfg-nombre', 'cfg-encabezado', 'cfg-rfc', 'cfg-mensaje', 'cfg-pie', 'cfg-aviso', 'cfg-url-movil'];
 function pintarConfig() {
   const c = App.config || {};
   document.getElementById('cfg-nombre').value = c.negocio_nombre || '';
@@ -256,6 +257,17 @@ function pintarConfig() {
   document.getElementById('cfg-ancho').hidden = enPrograma;
   document.getElementById('cfg-ancho-otro').hidden = enPrograma || comun;
   document.getElementById('cfg-ancho-nota').hidden = !enPrograma;
+  // Con la central, los datos del ticket valen para todas las farmacias y solo los cambia el administrador
+  // de la central; el administrador de cada farmacia solo cambia el ancho del papel
+  const deLaCentral = Boolean(c.compartida);
+  const soloAncho = deLaCentral && !(App.usuario.rol === 'admin' && Number(App.usuario.es_central) === 1);
+  for (const id of CAMPOS_COMPARTIDOS) document.getElementById(id).disabled = soloAncho;
+  const nota = document.getElementById('cfg-compartida');
+  nota.hidden = !deLaCentral;
+  nota.textContent = soloAncho
+    ? 'Estos datos salen igual en los tickets de todas las farmacias y los cambia el administrador de la central. Aquí solo se cambia el ancho del papel.'
+    : 'Lo que guardes aquí sale en los tickets de todas las farmacias (el ancho del papel es solo de esta computadora).';
+  document.querySelector('#form-config button[type="submit"]').hidden = soloAncho && enPrograma;
 }
 
 document.getElementById('cfg-ancho').addEventListener('change', (e) => {
@@ -272,20 +284,24 @@ function anchoElegido() {
 document.getElementById('form-config').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
+    const soloAncho = document.getElementById('cfg-nombre').disabled;
     App.config = await api('/api/config', {
       method: 'PUT',
       body: {
-        negocio_nombre: document.getElementById('cfg-nombre').value,
-        ticket_encabezado: document.getElementById('cfg-encabezado').value,
-        negocio_rfc: document.getElementById('cfg-rfc').value,
-        ticket_mensaje: document.getElementById('cfg-mensaje').value,
-        ticket_pie: document.getElementById('cfg-pie').value,
-        ticket_aviso: document.getElementById('cfg-aviso').value,
+        ...(soloAncho ? {} : {
+          negocio_nombre: document.getElementById('cfg-nombre').value,
+          ticket_encabezado: document.getElementById('cfg-encabezado').value,
+          negocio_rfc: document.getElementById('cfg-rfc').value,
+          ticket_mensaje: document.getElementById('cfg-mensaje').value,
+          ticket_pie: document.getElementById('cfg-pie').value,
+          ticket_aviso: document.getElementById('cfg-aviso').value,
+          url_movil: document.getElementById('cfg-url-movil').value,
+        }),
         ...(window.farmaciaEscritorio ? {} : { ticket_ancho: anchoElegido() }),
-        url_movil: document.getElementById('cfg-url-movil').value,
       },
     });
-    aviso('Datos guardados', 'exito');
+    pintarConfig();
+    aviso(App.config.compartida && !soloAncho ? 'Datos guardados para todas las farmacias' : 'Datos guardados', 'exito');
   } catch (err) {
     aviso(err.message, 'error');
   }

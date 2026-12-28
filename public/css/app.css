@@ -1377,3 +1377,7 @@ button.sup-chip:hover { border-color: var(--sage); }
 /* La tabla de Productos no se aprieta hasta que los nombres ocupan muchos renglones: si no cabe, se desliza de lado */
 .tabla:has(#cuerpo-productos) { min-width: 1080px; }
 .tabla .col-descripcion { min-width: 220px; }
+/* Supervisión: la vista abierta se distingue (antes era blanca como las demás) */
+.vista-sup-toggle .boton.primario { background: var(--sage-dark); border-color: var(--sage-dark); color: #fff; }
+.vista-sup-toggle .boton.primario:hover { background: var(--sage-dark); opacity: 0.92; }
+.aviso-total { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; background: var(--sand, #f9eeda); color: var(--sand-text, #7a5b1e); font-size: 13.5px; font-weight: 600; }

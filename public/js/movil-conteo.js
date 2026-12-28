@@ -83,7 +83,7 @@ function tarjetaConteo(c, accion) {
   return `<div class="m-dia-tarjeta hecha">
     <div class="m-dia-fila"><b>${titulo} terminado</b><span class="m-chip ${ajustado ? 'vendida' : 'vencida'}">${ajustado ? 'Terminado' : 'Falta ajustar'}</span></div>
     <p>${c.sin_diferencia} de ${c.contados} productos cuadraron${c.exactitud != null ? ` (exactitud ${c.exactitud}%)` : ''}.
-      ${c.con_diferencia ? (ajustado ? 'La existencia ya quedó en lo que se contó; el jefe lo revisa en la semana.' : 'El jefe ajusta las diferencias.') : ''}</p>
+      ${c.con_diferencia ? (ajustado ? 'La existencia ya quedó en lo que se contó; el jefe lo revisa en la semana.' : 'No se pudo ajustar solo: el jefe lo aplica desde Inventarios.') : ''}</p>
   </div>`;
 }
 

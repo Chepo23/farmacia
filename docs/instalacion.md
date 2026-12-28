@@ -156,8 +156,11 @@ conexión reinicia el sistema, así que termina primero la venta.
 > también hay que subir otra vez la app del celular.
 > Versión 1.0.18: junta en un solo instalador los arreglos de la 1.0.14 y lo nuevo de la 1.0.15 a la 1.0.17.
 > Es la que se instala en las farmacias (tenían la 1.0.13). **Antes de instalarla, haz el corte en cada
-> farmacia.** La base central ya tiene lo que necesita; hay que publicar otra vez la función del celular y
-> subir la app del celular.
+> farmacia.** La base central necesita una tabla nueva (`configuracion`): con ella, los **datos del ticket**
+> (nombre del negocio, lema, RFC general, mensajes) y la dirección de la app del celular se capturan una
+> sola vez en la computadora de la central y salen igual en todas las farmacias; el ancho del papel sigue
+> siendo de cada computadora. Sin esa tabla todo funciona como antes. Además hay que publicar otra vez la
+> función del celular y subir la app del celular.
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.

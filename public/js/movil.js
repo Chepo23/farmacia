@@ -2220,12 +2220,29 @@ async function iniciar() {
     M.usuario = guardado.usuario;
     M.sucursales = guardado.sucursales || [];
     aviso(error.message, 'error');
-    // Al volver la conexión se recarga sola (la app instalada no tiene botón de recargar)
-    window.addEventListener('online', () => location.reload(), { once: true });
-    const reintentar = () => api('/api/auth/yo').then(() => location.reload()).catch((e) => {
-      if (e.sinConexion) setTimeout(reintentar, 20000);
-    });
-    setTimeout(reintentar, 20000);
+    // Al volver la conexión se pone al día sola (la app instalada no tiene botón de recargar). Ya no recarga la
+    // página: se perdía lo que se estaba escribiendo en una hoja o en el campo del código.
+    let reconectada = false;
+    const reconectar = async () => {
+      if (reconectada) return;
+      try {
+        const yo = await api('/api/auth/yo');
+        reconectada = true;
+        M.usuario = yo;
+        try { M.sucursales = await api('/api/admin/sucursales'); } catch { /* se queda la lista guardada */ }
+        guardarPerfil();
+        pintarEncabezado();
+        revisarSincronizacion();
+        const ocupada = !$('m-fondo-hoja').hidden || Escaner.abierto()
+          || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement && document.activeElement.tagName);
+        if (ocupada) aviso('Volvió la conexión', 'exito');
+        else mostrarVista(M.vista);
+      } catch (e) {
+        if (e.sinConexion) setTimeout(reconectar, 20000);
+      }
+    };
+    window.addEventListener('online', () => reconectar(), { once: true });
+    setTimeout(reconectar, 20000);
   }
   if (!sinInternet) {
     try {

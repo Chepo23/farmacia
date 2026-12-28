@@ -1,6 +1,6 @@
 // Inventario: cada farmacia cuenta en la mañana y en la tarde los productos de su lista (la arma el
-// jefe), con el celular y sin ver lo que dice el sistema; lo que no cuadra se recuenta, lleva motivo y
-// lo autoriza un jefe (nunca quien contó). El jefe también puede empezar un inventario completo.
+// jefe), con el celular y sin ver lo que dice el sistema; lo que no cuadra se recuenta y lleva motivo. Al
+// terminar, la existencia queda en lo que se contó y el jefe lo revisa en la Revisión semanal.
 // Las reglas están en supabase/functions/movil/supervision.mjs (las mismas que en la nube).
 const express = require('express');
 const supervision = require('../supervision');

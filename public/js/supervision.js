@@ -1,7 +1,7 @@
 // Movimientos (administradores y jefe): los movimientos de inventario como en Eleventa y el
 // inventario del día. El jefe además ve el resumen de todas las sucursales (con lo vendido hoy), las
 // recomendaciones de qué pedir,
-// autoriza las diferencias del inventario del día, consulta y reimprime los cortes de todas las
+// revisa cada semana el inventario de cada farmacia, consulta y reimprime los cortes de todas las
 // farmacias, ve los créditos de clientes y el registro de cambios. Sus reportes de ventas de todas
 // las farmacias están en la pestaña Reportes.
 const Sup = {
@@ -536,7 +536,7 @@ function columnasSemana(h) {
     const dia = supSumarDias(h.desde, i);
     for (const turno of ['manana', 'tarde']) {
       const t = h.turnos.find((x) => x.fecha === dia && x.turno === turno);
-      if (!t || t.estado === 'por_venir') continue;
+      if (!t || t.estado === 'por_venir' || t.estado === 'sin_lista') continue; // sin lista no había nada que contar
       columnas.push({ dia, turno, estado: t.estado, conteo: h.conteos.find((c) => c.fecha === dia && c.turno === turno) || null });
     }
     for (const c of h.conteos.filter((x) => x.fecha === dia && !['manana', 'tarde'].includes(x.turno))) {
@@ -580,7 +580,7 @@ function pintarSemanaSup() {
   const t = h.totales;
   const caja = document.getElementById('sup-sem-contenido');
   const columnas = columnasSemana(h);
-  const esperados = h.turnos.filter((x) => x.estado !== 'por_venir' && x.estado !== 'pendiente').length;
+  const esperados = h.turnos.filter((x) => !['por_venir', 'pendiente', 'sin_lista'].includes(x.estado)).length;
   const sinHacer = h.turnos.filter((x) => x.estado === 'no_se_hizo');
   document.getElementById('sup-sem-rango').textContent = `${supDiaCorto(h.desde)} al ${supDiaCorto(h.hasta)}`;
   document.getElementById('sup-sem-siguiente').disabled = h.hasta >= h.hoy;

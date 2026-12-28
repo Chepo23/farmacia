@@ -658,6 +658,20 @@ revoke all on function public.resultado_por_mes(date, text) from public, anon, a
 grant execute on function public.resultado_por_mes(date, text) to service_role;
 
 -- ========================================================
+-- Datos del ticket que comparten todas las farmacias (diciembre 2026): nombre del negocio, lema, RFC general,
+-- mensajes del ticket y la dirección de la app del celular. Los cambia el administrador de la central desde
+-- Administración → Datos del ticket; cada computadora guarda una copia. El ancho del papel no está aquí:
+-- va con la impresora de cada computadora.
+-- ========================================================
+create table if not exists public.configuracion (
+  clave text primary key,
+  valor text not null default '',
+  updated_at timestamptz not null default now()
+);
+alter table public.configuracion enable row level security;
+revoke all on public.configuracion from anon, authenticated;
+
+-- ========================================================
 -- Seguridad (igual que supabase/seguridad.sql): la llave pública no puede leer ni modificar nada.
 -- Las computadoras usan la llave secreta, que no se ve afectada.
 -- ========================================================

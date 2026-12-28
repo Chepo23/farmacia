@@ -152,6 +152,7 @@
         <button id="boton-nuevo-producto" class="boton primario solo-admin" hidden><svg class="icono"><use href="#i-mas"/></svg>Nuevo producto</button>
       </div>
     </div>
+    <p id="productos-aviso-total" class="aviso-total" hidden></p>
     <div class="contenedor-tabla">
       <table class="tabla">
         <thead id="encabezado-productos"></thead>
@@ -510,6 +511,7 @@
           <option value="">Todos los movimientos</option><option value="venta">Ventas</option><option value="entrada">Entradas</option>
           <option value="salida">Salidas</option><option value="ajuste">Ajustes</option><option value="apoyo">Apoyos</option>
           <option value="conteo">Conteos</option><option value="cancelacion">Ventas canceladas</option>
+          <option value="devolucion">Devoluciones</option>
           <option value="recepcion">Recepción de mercancía</option><option value="alta">Altas de producto</option>
           <option value="prestamo">Préstamos a otras farmacias</option>
         </select>
@@ -730,6 +732,7 @@
       </div>
       <div class="tarjeta">
         <h3>Datos del ticket</h3>
+        <p id="cfg-compartida" class="aviso-total" hidden></p>
         <form id="form-config" class="form-config">
           <label>Nombre del negocio <input type="text" id="cfg-nombre" class="entrada" maxlength="120"></label>
           <label>Lema <input type="text" id="cfg-encabezado" class="entrada" maxlength="120"></label>

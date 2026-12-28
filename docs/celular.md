@@ -7,7 +7,8 @@ cualquier aplicación, sin barra del navegador. Sirve para:
   **últimos movimientos** del producto (por ejemplo, para que el jefe consulte sin estar preguntando por mensajes).
 - **Recibir mercancía** escaneando con la cámara donde está la mercancía, sin cargarla a la computadora.
 - **Contar**: el **inventario del turno** (la lista que el jefe arma para cada farmacia, se cuenta en la mañana y en la tarde sin ver
-  lo que dice el sistema y el jefe autoriza las diferencias) y el conteo libre de un estante. En los
+  lo que dice el sistema; al terminar, la existencia queda en lo que se contó y el jefe lo revisa en la Revisión semanal) y el
+  conteo libre de un estante. En los
   dos se respetan las ventas que se hagan mientras se cuenta.
 - **Revisar los apoyos** que manda otra farmacia (la central o una sucursal): cada pieza escaneada se
   palomea y al final dice si el apoyo llegó completo o qué diferencias hubo.
@@ -99,9 +100,11 @@ Toma la dirección de Supabase del `.env` (solo la dirección; la llave secreta 
 
 ### 5. Decirle a cada computadora la dirección de la app
 
-En cada computadora, en la configuración del programa (**Opciones → Dirección de la app del celular**),
-pega la dirección (`https://farmacia-inventario.pages.dev`) y **Guardar**. También se puede escribir en
-**Administración → Datos del ticket → Dirección de la app del celular**.
+Desde la versión 1.0.18 basta con hacerlo una vez: en la computadora de la central, como administrador,
+**Administración → Datos del ticket → App del celular**, pega la dirección
+(`https://farmacia-inventario.pages.dev`) y **Guardar**. Las demás computadoras la toman de la central
+(igual que el nombre del negocio y los mensajes del ticket). Si una computadora no la tiene todavía, también
+se puede poner en la configuración del programa (**Opciones → Dirección de la app del celular**).
 
 Opcional, para que solo esa dirección pueda usar la función: en Supabase → Edge Functions → Secrets
 agrega `MOVIL_ORIGENES=https://farmacia-inventario.pages.dev`.

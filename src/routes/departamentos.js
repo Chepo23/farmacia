@@ -37,13 +37,20 @@ router.get('/', manejar(async (req, res) => {
   }
 }));
 
+// El mismo nombre aunque cambien mayúsculas, acentos o espacios ("analgesicos" y "Analgésicos" son el mismo)
+const claveDepartamento = (texto) => String(texto || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
 router.post('/', requiereAdmin, manejar(async (req, res) => {
-  const nombre = String(req.body?.nombre || '').trim().slice(0, 80);
+  const nombre = String(req.body?.nombre || '').trim().replace(/\s+/g, ' ').slice(0, 80);
   if (!nombre) return res.status(400).json({ error: 'El nombre es obligatorio' });
+  const clave = claveDepartamento(nombre);
   if (modoCentral()) {
-    const { data: existente } = await consultar(sb().from('departamentos').select('id,nombre,activo').ilike('nombre', nombre).limit(1));
+    const { data: todos } = await consultar(sb().from('departamentos').select('id,nombre,activo').order('id'));
+    const iguales = (todos || []).filter((d) => claveDepartamento(d.nombre) === clave);
+    const activo = iguales.find((d) => d.activo !== false);
+    if (activo) return res.status(400).json({ error: `Ya existe el departamento "${activo.nombre}"` });
+    const existente = iguales;
     if (existente && existente[0]) {
-      if (existente[0].activo !== false) return res.status(400).json({ error: 'Ya existe un departamento con ese nombre' });
       const { data } = await consultar(sb().from('departamentos').update({ activo: true }).eq('id', existente[0].id).select('id,nombre,activo'));
       guardarLocal(data[0]);
       return res.json({ ok: true, id: data[0].id });
@@ -52,8 +59,10 @@ router.post('/', requiereAdmin, manejar(async (req, res) => {
     guardarLocal(data[0]);
     return res.json({ ok: true, id: data[0].id });
   }
-  const existente = db.prepare('SELECT id, activo FROM departamentos WHERE nombre = ? COLLATE NOCASE').get(nombre);
-  if (existente && existente.activo) return res.status(400).json({ error: 'Ya existe un departamento con ese nombre' });
+  const iguales = db.prepare('SELECT id, nombre, activo FROM departamentos ORDER BY id').all().filter((d) => claveDepartamento(d.nombre) === clave);
+  const activoLocal = iguales.find((d) => d.activo);
+  if (activoLocal) return res.status(400).json({ error: `Ya existe el departamento "${activoLocal.nombre}"` });
+  const existente = iguales[0];
   if (existente) {
     db.prepare('UPDATE departamentos SET activo = 1 WHERE id = ?').run(existente.id);
     return res.json({ ok: true, id: existente.id });

@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const express = require('express');
 const db = require('../db');
 const { modoCentral, consultar, sb, manejar, ErrorApp } = require('../central');
+const { refrescar: refrescarConfig } = require('./config');
 
 const router = express.Router();
 
@@ -23,7 +24,8 @@ function generarCodigo() {
   return codigo;
 }
 
-// Dirección de la app del celular: la de Administración → Datos del ticket o MOVIL_URL del .env
+// Dirección de la app del celular: la de Administración → Datos del ticket (con la central, la misma en todas
+// las farmacias: refrescarConfig() trae la última) o MOVIL_URL del .env
 function urlApp() {
   const fila = db.prepare("SELECT valor FROM sync_config WHERE clave = 'cfg.url_movil'").get();
   return String((fila && fila.valor) || process.env.MOVIL_URL || '').trim().replace(/\/+$/, '');
@@ -64,6 +66,7 @@ router.post('/vincular', requiereNube, manejar(async (req, res) => {
   await consultar(sb().from('vinculos_movil').insert({
     codigo_hash: sha256(codigo), usuario_id: usuarioId, creado_por: Number(req.usuario.id), expira,
   }));
+  await refrescarConfig();
   const app = urlApp();
   res.json({
     codigo: `${codigo.slice(0, 4)}-${codigo.slice(4)}`,
@@ -85,6 +88,7 @@ router.get('/', manejar(async (req, res) => {
   if (!esAdminCentral(req.usuario)) consulta = consulta.eq('usuario_id', Number(req.usuario.id));
   const { data } = await consultar(consulta.order('ultimo_uso', { ascending: false }).limit(200));
   const sesiones = data || [];
+  await refrescarConfig();
   const ids = [...new Set(sesiones.map((s) => Number(s.usuario_id)))];
   const nombres = new Map();
   if (ids.length) {

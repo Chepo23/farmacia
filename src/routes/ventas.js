@@ -210,7 +210,14 @@ router.post('/', manejar(async (req, res) => {
 
     const producto = productos.get(Number(p.producto_id));
     if (!producto) {
-      return res.status(400).json({ error: `El producto ${p.producto_id} ya no está disponible en el catálogo` });
+      // Se dio de baja mientras estaba en el ticket: se dice cuál es, para quitarlo
+      const deBaja = (await catalogo.porIds([Number(p.producto_id)], { incluirInactivos: true }).catch(() => new Map())).get(Number(p.producto_id));
+      return res.status(400).json({
+        error: deBaja
+          ? `"${deBaja.descripcion}" se dio de baja: quítalo del ticket y vuelve a cobrar`
+          : `Uno de los productos (número ${p.producto_id}) ya no está en el catálogo: quítalo del ticket y vuelve a cobrar`,
+        codigo: 'PRODUCTO_BAJA', producto_id: Number(p.producto_id),
+      });
     }
     if (producto.es_coctel) {
       return res.status(400).json({ error: 'Para cobrar un cóctel toca el botón Cóctel (F10) en la venta' });
