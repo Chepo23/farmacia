@@ -1366,3 +1366,7 @@ button.sup-chip:hover { border-color: var(--sage); }
 .zona-sup-gastos .g-grafica { max-width: 760px; }
 .sup-gas-nota { font-size: 12.5px; margin: 0; }
 #sup-gastos.sup-recargando .tarjeta, #sup-gastos.sup-recargando .sup-gas-datos { opacity: .5; transition: opacity .15s; }
+
+/* Botones apagados (por ejemplo, mientras se cobra): se nota que no se pueden usar */
+.boton:disabled { opacity: 0.5; cursor: wait; transform: none; box-shadow: none; }
+.cobro-estado { margin: 4px 0 0; font-weight: 700; }
