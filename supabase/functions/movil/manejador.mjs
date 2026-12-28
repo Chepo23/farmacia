@@ -764,7 +764,7 @@ export function crearManejador({
       if (cambios.lista.length) {
         await anotarCambio({
           usuario, tipo: 'producto_cambio', descripcion: `${datos.descripcion}: ${cambios.texto}`,
-          detalle: { producto_id: antes.id, cambios: cambios.lista }, alerta: cambios.precio,
+          detalle: { producto_id: antes.id, cambios: cambios.lista }, alerta: cambios.precio || cambios.inventario,
         });
       }
     }

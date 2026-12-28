@@ -309,6 +309,16 @@ button { cursor: pointer; }
   box-shadow: 0 0 0 4px rgba(11, 101, 132, 0.12);
 }
 .entrada.num { text-align: right; }
+/* Un campo que no se puede cambiar se ve apagado (por ejemplo, los precios para un cajero) */
+.entrada:disabled,
+.modal input:disabled,
+.modal select:disabled,
+.modal textarea:disabled {
+  background: #f1f4f6;
+  color: var(--text-soft);
+  border-style: dashed;
+  cursor: not-allowed;
+}
 .boton {
   display: inline-flex;
   align-items: center;

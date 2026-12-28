@@ -279,6 +279,13 @@ router.put('/:id', manejar(async (req, res) => {
         codigo: 'SOLO_CENTRAL',
       });
     }
+    // El catálogo es el mismo en todas las farmacias: sin inventario, el producto ya no se cuenta en ninguna
+    if (Boolean(Number(actual.usa_inventario)) !== Boolean(Number(datos.usa_inventario))) {
+      return res.status(403).json({
+        error: 'Solo el administrador de la central puede cambiar si un producto controla inventario; el cambio se aplica en todas las sucursales',
+        codigo: 'SOLO_CENTRAL',
+      });
+    }
   }
   if (!actual || cambiaronPrecios(actual, datos)) {
     const dudoso = revisarPrecios(datos, req.body);
@@ -290,7 +297,7 @@ router.put('/:id', manejar(async (req, res) => {
     if (cambios.lista.length) {
       bitacora.registrar({
         usuario: req.usuario, tipo: 'producto_cambio', descripcion: `${datos.descripcion}: ${cambios.texto}`,
-        detalle: { producto_id: Number(actual.id), cambios: cambios.lista }, alerta: cambios.precio,
+        detalle: { producto_id: Number(actual.id), cambios: cambios.lista }, alerta: cambios.precio || cambios.inventario,
       });
     }
   }

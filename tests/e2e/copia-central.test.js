@@ -86,6 +86,8 @@ test('copia de la central en la computadora', async (t) => {
 
   const carpeta = path.join(path.dirname(servidores.central.dbPath), 'respaldos', 'central');
   const cuenta = (tabla) => central.db.prepare(`SELECT COUNT(*) AS n FROM ${tabla}`).get().n;
+  // Lo que anotaron las altas sube a la central un momento después: la primera copia ya lo debe encontrar ahí
+  await esperarQue(() => cuenta('bitacora') >= 2, 'que suba el registro de cambios');
   let archivo;
 
   await t.test('la primera copia trae todo, sin contraseñas', async () => {

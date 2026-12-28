@@ -95,6 +95,23 @@ test('inventario conectado entre farmacias que comparten la central', async (t) 
     assert.equal(cambiaPrecio.body.codigo, 'SOLO_CENTRAL');
     const otrosDatos = await norte.put(`/api/productos/${productoId}`, { ...base, departamento: 'Vitaminas' });
     assert.equal(otrosDatos.status, 200, JSON.stringify(otrosDatos.body));
+    // Si lleva inventario también lo decide la central: sin inventario ya no se cuenta en ninguna farmacia
+    const sinInventario = await norte.put(`/api/productos/${productoId}`, { ...base, departamento: 'Vitaminas', usa_inventario: false });
+    assert.equal(sinInventario.status, 403, 'una sucursal no apaga el inventario');
+    assert.equal(sinInventario.body.codigo, 'SOLO_CENTRAL');
+    assert.match(sinInventario.body.error, /controla inventario/);
+    for (const usa of [false, true]) {
+      const r = await admin.put(`/api/productos/${productoId}`, { ...base, departamento: 'Vitaminas', usa_inventario: usa });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    }
+    // Y queda anotado como alerta para el jefe
+    let anotados = [];
+    for (let i = 0; i < 50 && anotados.length < 2; i += 1) {
+      anotados = central.db.prepare("SELECT descripcion, alerta FROM bitacora WHERE tipo = 'producto_cambio' AND descripcion LIKE '%controla inventario%' ORDER BY id").all();
+      if (anotados.length < 2) await esperar(100);
+    }
+    assert.deepEqual(anotados.map((a) => [a.descripcion.replace(/^.*: /, ''), Number(a.alerta)]),
+      [['controla inventario sí → no', 1], ['controla inventario no → sí', 1]]);
     const nuevoPrecio = await admin.put(`/api/productos/${productoId}`, { ...base, departamento: 'Analgésicos', precio_venta: 50 });
     assert.equal(nuevoPrecio.status, 200, JSON.stringify(nuevoPrecio.body));
     for (const [nombre, caja] of Object.entries(todas)) {

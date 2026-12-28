@@ -187,6 +187,7 @@ export function describirCambiosProducto(antes, despues) {
     ['precio_caja', 'precio de caja', (n) => (n == null ? 'no se vende por caja' : `$${Number(n).toFixed(2)}`), true],
     ['piezas_caja', 'piezas por caja', (n) => (n == null ? 'sin caja' : `${n}`), true],
     ['es_coctel', 'cóctel', (n) => (Number(n) ? 'sí' : 'no'), 'si-no'],
+    ['usa_inventario', 'controla inventario', (n) => (Number(n) ? 'sí' : 'no'), 'si-no'],
     ['descripcion', 'descripción', (s) => `"${s}"`, false],
     ['codigo_barras', 'código', (s) => s || 'sin código', false],
     ['departamento', 'departamento', (s) => s || 'sin departamento', false],
@@ -207,6 +208,8 @@ export function describirCambiosProducto(antes, despues) {
     lista,
     texto: lista.map((c) => c.texto).join(', '),
     precio: lista.some((c) => c.campo === 'precio_venta' || c.campo === 'precio_caja'),
+    // Sin inventario el producto ya no se cuenta en ninguna farmacia: el jefe se entera
+    inventario: lista.some((c) => c.campo === 'usa_inventario'),
   };
 }
 

@@ -122,7 +122,7 @@ async function formularioProducto(p = {}) {
     <label>Descripción
       <input type="text" id="prod-descripcion" value="${escaparHtml(p.descripcion || '')}" placeholder="Ej. Paracetamol 500mg c/10 tabs" maxlength="200">
     </label>
-    ${esAdminCentral ? '' : '<div class="franja-aviso info">Los precios los fija el administrador de la central y se aplican en todas las sucursales.</div>'}
+    ${esAdminCentral ? '' : `<div class="franja-aviso info">Los precios${esNuevo ? '' : ' y si el producto controla inventario'} los fija el administrador de la central y se aplican en todas las sucursales.</div>`}
     <div class="fila">
       <label>Precio de costo <input type="number" id="prod-costo" step="0.01" min="0" value="${p.precio_costo ?? ''}" ${esAdminCentral ? '' : 'disabled'}></label>
       <label>Precio de venta <input type="number" id="prod-venta" step="0.01" min="0" value="${p.precio_venta ?? ''}" ${esAdminCentral ? '' : 'disabled'}></label>
@@ -149,7 +149,7 @@ async function formularioProducto(p = {}) {
       </label>
     </div>` : ''}
     <label style="flex-direction:row; align-items:center; gap:8px" id="prod-inventario-etiqueta">
-      <input type="checkbox" id="prod-inventario" ${p.usa_inventario === 0 ? '' : 'checked'} style="width:auto">
+      <input type="checkbox" id="prod-inventario" ${p.usa_inventario === 0 ? '' : 'checked'} style="width:auto" ${esNuevo || esAdminCentral ? '' : 'disabled'}>
       Controlar inventario de este producto
     </label>
     <label style="flex-direction:row; align-items:center; gap:8px" ${esAdminCentral || p.es_coctel ? '' : 'hidden'}>
