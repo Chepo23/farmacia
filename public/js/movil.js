@@ -34,10 +34,10 @@ const M = {
 const $ = (id) => document.getElementById(id);
 
 // ---------- Utilidades ----------
+// El texto queda igual de seguro dentro de una etiqueta que entre las comillas de un atributo:
+// un producto VENDA 5" X 5M no corta el value="…" donde se edita
 function escaparHtml(texto) {
-  const div = document.createElement('div');
-  div.textContent = texto ?? '';
-  return div.innerHTML;
+  return String(texto ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function dinero(n) {
@@ -113,16 +113,25 @@ function apartarBoton(opciones) {
   return (guardado) => (guardado ? setTimeout(liberar, 500) : liberar());
 }
 
-async function api(ruta, opciones = {}) {
+// unaVez: { cual, que }, en lo que se duplicaría si se manda dos veces (ver "Que nada se guarde dos veces")
+async function api(ruta, { unaVez = null, ...opciones } = {}) {
   const liberarBoton = apartarBoton(opciones);
   let guardado = false;
   try {
-    const datos = await pedirAlServidor(ruta, opciones);
+    const datos = await (unaVez ? guardarUnaVez(ruta, opciones, unaVez) : pedirAlServidor(ruta, opciones));
     guardado = true;
     return datos;
   } finally {
     liberarBoton(guardado);
   }
+}
+
+function errorSinConexion() {
+  const error = new Error(NUBE
+    ? 'Sin conexión a internet. Revisa los datos o el wifi del celular.'
+    : 'Sin conexión con el servidor de la farmacia. Revisa el internet del celular.');
+  error.sinConexion = true;
+  return error;
 }
 
 async function pedirAlServidor(ruta, opciones = {}) {
@@ -135,36 +144,244 @@ async function pedirAlServidor(ruta, opciones = {}) {
     cabeceras.Authorization = `Bearer ${M.token}`;
   }
   let r;
+  let datos;
   try {
     r = await fetch(NUBE + ruta, {
       ...opciones,
       headers: cabeceras,
       body: opciones.body ? JSON.stringify(opciones.body) : undefined,
     });
+    datos = await r.json().catch((error) => {
+      if (r.ok) throw error; // se cortó a la mitad de la respuesta
+      return {};
+    });
   } catch {
-    const error = new Error(NUBE
-      ? 'Sin conexión a internet. Revisa los datos o el wifi del celular.'
-      : 'Sin conexión con el servidor de la farmacia. Revisa el internet del celular.');
-    error.sinConexion = true;
-    throw error;
+    throw errorSinConexion();
   }
   if (r.status === 401) {
     if (NUBE) {
       olvidarSesion();
       mostrarVincular({ error: 'La sesión de este celular se cerró. Vincúlalo otra vez con un código de la computadora.' });
     } else {
-      location.href = '/login.html?volver=/movil.html';
+      location.href = `/login.html?volver=/movil.html${datos.codigo === 'CUENTA_CAMBIO' ? '&motivo=cuenta' : ''}`;
     }
     throw new Error('Sesión expirada');
   }
-  const datos = await r.json().catch(() => ({}));
   if (!r.ok) {
     const error = new Error(datos.error || 'Error del servidor');
     error.status = r.status;
     error.codigo = datos.codigo;
+    // Contestó algo del camino (la nube o la red), no el sistema: lo que se mandó pudo haberse hecho
+    error.sinSaber = !datos.error || datos.codigo === 'EN_PROCESO';
     throw error;
   }
   return datos;
+}
+
+// ---------- Que nada se guarde dos veces ----------
+// Con mala señal puede pasar que lo que se mandó sí llegó, pero la respuesta no. Por eso lo que mueve inventario (y las
+// cotizaciones) se anota en el celular con una clave propia antes de mandarlo, y no se borra hasta saber en qué quedó. Si
+// se corta, la app lo pregunta sola: unos segundos mientras la persona espera, y después cuando vuelva la señal, aunque se
+// haya cerrado. Mientras tanto lo dice arriba.
+//   { clave, cual, que, sucursal_id, cuerpo, hora, estado, respuesta, aclarada }
+//     cual: para reconocer que se está repitiendo ("recepcion:2"); lo de antes de los dos puntos es el tipo
+//     que: cómo se le dice a la persona ("la entrada de 24 pieza(s) de 3 producto(s)")
+//     estado: 'enviada' (no se sabe), 'hecho', 'anulada' (no llegó) o 'incierto' (no se va a poder saber)
+let operaciones = [];
+const enCurso = new Set(); // claves que alguien está esperando en la pantalla
+const ESPERA_SENAL_MS = 8000;
+let hojaDesde = 0; // cuándo se abrió la última hoja
+const pausa = (ms) => new Promise((listo) => setTimeout(listo, ms));
+const claveOperaciones = () => `farmacia.movil.${M.usuario.id}.operaciones`;
+
+function guardarOperaciones(lista = operaciones) {
+  operaciones = lista.slice(-6);
+  try { localStorage.setItem(claveOperaciones(), JSON.stringify(operaciones)); } catch { /* sin almacenamiento */ }
+  pintarOperaciones();
+}
+
+const quitarOperacion = (op) => guardarOperaciones(operaciones.filter((o) => o !== op));
+
+// Sin decir qué es, cuando la persona lo acaba de mandar y está esperando
+function textoOperacion(o, que = ` ${o.que}`) {
+  return {
+    enviada: `Falta confirmar si se guardó${que}. No lo captures otra vez: la app lo revisa sola cuando haya señal.`,
+    hecho: `Sí se guardó${que}. No hace falta repetirlo.`,
+    anulada: `No se alcanzó a guardar${que}. Vuelve a hacerlo.`,
+    incierto: `No se pudo saber si se guardó${que}. Revisa si ya quedó antes de repetirlo.`,
+  }[o.estado];
+}
+
+function pintarOperaciones() {
+  const visibles = operaciones.filter((o) => !enCurso.has(o.clave));
+  const hora = (o) => new Date(o.hora).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' });
+  $('m-operaciones').innerHTML = visibles.map((o) => `<div class="m-operacion ${o.estado}">
+    <span>${escaparHtml(textoOperacion(o))} <small>${escaparHtml(hora(o))}</small></span>
+    ${o.estado === 'enviada' ? '' : `<button type="button" data-operacion="${o.clave}">Entendido</button>`}
+  </div>`).join('');
+  $('m-operaciones').hidden = !visibles.length;
+}
+
+$('m-operaciones').addEventListener('click', (e) => {
+  const boton = e.target.closest('[data-operacion]');
+  if (boton) guardarOperaciones(operaciones.filter((o) => o.clave !== boton.dataset.operacion));
+});
+
+// Pregunta en qué quedó; si todavía se está haciendo, sigue como 'enviada'. Regresa false si no hubo señal.
+async function preguntarOperacion(op) {
+  const corte = new AbortController();
+  const reloj = setTimeout(() => corte.abort(), 6000);
+  try {
+    const { estado, respuesta } = await pedirAlServidor('/api/movil/operacion', { method: 'POST', body: { clave: op.clave }, signal: corte.signal });
+    if (estado !== 'proceso') Object.assign(op, { estado, respuesta });
+  } catch (error) {
+    if (error.status !== 404) return false;
+    op.estado = 'incierto'; // el servidor no se ha actualizado y no sabe contestar esto
+  } finally {
+    clearTimeout(reloj);
+  }
+  if (op.estado === 'enviada') return true;
+  op.aclarada = Date.now();
+  if (op.estado === 'hecho' && !enCurso.has(op.clave)) alGuardarse(op, { despues: true });
+  guardarOperaciones();
+  return true;
+}
+
+// Lo que se quedó sin saber antes. Se revisa al abrir la app, al volver la señal y antes de mandar otra cosa. Regresa
+// false si no hubo señal.
+let aclarando = null;
+function aclararOperaciones() {
+  aclarando = aclarando || (async () => {
+    for (const op of operaciones.filter((o) => o.estado === 'enviada' && !enCurso.has(o.clave))) {
+      if (!await preguntarOperacion(op)) return false;
+      if (op.estado !== 'enviada') aviso(textoOperacion(op), op.estado === 'hecho' ? 'exito' : 'error');
+    }
+    return true;
+  })().finally(() => { aclarando = null; });
+  return aclarando;
+}
+
+async function guardarUnaVez(ruta, opciones, { cual, que }) {
+  // Sin señal no se manda nada: ni sale del celular, ni se junta con lo que falta confirmar
+  if ((NUBE && navigator.onLine === false) || !await aclararOperaciones()) throw errorSinConexion();
+  const anterior = operaciones.find((o) => o.cual === cual && !enCurso.has(o.clave) && (o.estado === 'enviada' || o.aclarada >= hojaDesde));
+  if (anterior && anterior.estado === 'hecho') { // mientras se capturaba otra vez se supo que la primera sí quedó
+    if (JSON.stringify(anterior.cuerpo) !== JSON.stringify(opciones.body)) {
+      throw new Error(`${textoOperacion(anterior)} Lo que acabas de capturar es distinto y no se mandó.`);
+    }
+    quitarOperacion(anterior);
+    return anterior.respuesta;
+  }
+  if (anterior && anterior.estado !== 'anulada') throw new Error(textoOperacion(anterior, ''));
+
+  let limite = 0;
+  for (;;) {
+    const op = { clave: [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join(''), cual, que, sucursal_id: M.sucursalId, cuerpo: opciones.body, hora: Date.now(), estado: 'enviada' };
+    enCurso.add(op.clave);
+    guardarOperaciones([...operaciones.filter((o) => o.cual !== cual || enCurso.has(o.clave)), op]);
+    try {
+      op.respuesta = await pedirAlServidor(ruta, { ...opciones, body: { ...opciones.body, operacion: op.clave } });
+      op.estado = 'hecho';
+    } catch (error) {
+      if (error.codigo === 'ANULADA') op.estado = 'anulada';
+      else if (!error.sinConexion && !error.sinSaber) { // contestó que no se puede: no se guardó
+        quitarOperacion(op);
+        throw error;
+      }
+    }
+    limite = limite || Date.now() + ESPERA_SENAL_MS;
+    for (let vuelta = 0; op.estado === 'enviada' && (!vuelta || Date.now() < limite); vuelta += 1) {
+      await pausa(vuelta ? 1000 : 300);
+      await preguntarOperacion(op);
+    }
+    enCurso.delete(op.clave);
+    if (op.estado === 'hecho') {
+      alGuardarse(op, { despues: false });
+      quitarOperacion(op);
+      return op.respuesta;
+    }
+    if (op.estado !== 'anulada') {
+      pintarOperaciones();
+      throw new Error(textoOperacion(op, ''));
+    }
+    quitarOperacion(op);
+    if (Date.now() >= limite) throw errorSinConexion();
+    // No había llegado y ya no puede llegar: se manda otra vez
+  }
+}
+
+// Lo que cambia en el celular al saber que algo se guardó. despues: la persona ya no lo estaba esperando
+const alGuardarse = (op, cuando) => AL_GUARDARSE[op.cual.split(':')[0]](op, cuando);
+
+const AL_GUARDARSE = {
+  // De la lista sale lo que se aplicó; lo que se haya capturado después se queda
+  recepcion: (op) => quitarAplicado('recepcion', op, (renglon, aplicado) => {
+    renglon.cantidad = redondear(renglon.cantidad - aplicado.cantidad);
+    return renglon.cantidad > 0;
+  }),
+  conteo: (op) => quitarAplicado('conteo', op, (renglon, aplicado) => {
+    if (renglon.contado === aplicado.contado) return false;
+    renglon.existencia_al_contar = aplicado.contado; // así quedó en el sistema
+    return true;
+  }),
+  cotizacion(op) {
+    if (JSON.stringify(renglonesCotizados()) === JSON.stringify(op.cuerpo.renglones)) vaciarCotizacion();
+    if (M.vista === 'cotizar') cargarEnviadas();
+  },
+  alta(op, { despues }) {
+    for (const lista of [M.recepcion, M.conteo]) lista.noEncontrados = lista.noEncontrados.filter((c) => c !== op.cuerpo.codigo_barras);
+    if (!despues) return;
+    pintarRecepcion();
+    pintarConteo();
+  },
+  movimiento(op, { despues }) {
+    const id = Number(op.cual.split(':')[1]);
+    if (!despues || !M.producto || M.producto.id !== id) return;
+    productoPorId(id).then((p) => { if (M.producto && M.producto.id === id) mostrarProducto(p); }).catch(() => {});
+  },
+  dia(op, { despues }) {
+    if (despues) cargarDia({ silencioso: true });
+  },
+  apoyo(op, { despues }) {
+    const id = Number(op.cual.split(':')[1]);
+    borrarRevision(id);
+    if (!despues) return;
+    if (M.revision && M.revision.apoyo.id === id) {
+      cerrarHoja();
+      mostrarRevision(false);
+    }
+    cargarApoyos({ silencioso: true });
+  },
+};
+
+function quitarAplicado(nombre, op, sigue) {
+  const enPantalla = op.sucursal_id === M.sucursalId;
+  const lista = enPantalla ? M[nombre] : leerBorrador(nombre, { renglones: [], noEncontrados: [], nota: '' }, op.sucursal_id);
+  const aplicados = new Map(op.cuerpo.renglones.map((r) => [r.producto_id, r]));
+  lista.renglones = lista.renglones.filter((r) => !aplicados.has(r.producto_id) || sigue(r, aplicados.get(r.producto_id)));
+  if (!lista.renglones.length) lista.nota = '';
+  M.porCodigo.clear();
+  if (!enPantalla) {
+    guardarBorrador(nombre, lista, op.sucursal_id);
+    return;
+  }
+  $(nombre === 'recepcion' ? 'rec-nota' : 'con-nota').value = lista.nota || '';
+  if (nombre === 'recepcion') pintarRecepcion();
+  else pintarConteo();
+}
+
+// Al abrir la app: lo que se quedó sin confirmar la última vez
+function retomarOperaciones() {
+  try { operaciones = JSON.parse(localStorage.getItem(claveOperaciones()) || '[]'); } catch { operaciones = []; }
+  pintarOperaciones();
+  const revisar = () => {
+    if (document.hidden || (NUBE && !M.token)) return; // sin sesión espera a que se vincule otra vez
+    if (operaciones.some((o) => o.estado === 'enviada')) aclararOperaciones();
+  };
+  revisar();
+  setInterval(revisar, 5000);
+  window.addEventListener('online', revisar);
+  document.addEventListener('visibilitychange', revisar);
 }
 
 // ---------- Borradores guardados en el celular ----------
@@ -172,13 +389,13 @@ function clave(nombre, sucursalId = M.sucursalId) {
   return `farmacia.movil.${M.usuario.id}.${sucursalId}.${nombre}`;
 }
 
-function guardarBorrador(nombre, valor) {
-  try { localStorage.setItem(clave(nombre), JSON.stringify(valor)); } catch { /* sin almacenamiento */ }
+function guardarBorrador(nombre, valor, sucursalId = M.sucursalId) {
+  try { localStorage.setItem(clave(nombre, sucursalId), JSON.stringify(valor)); } catch { /* sin almacenamiento */ }
 }
 
-function leerBorrador(nombre, porDefecto) {
+function leerBorrador(nombre, porDefecto, sucursalId = M.sucursalId) {
   try {
-    const texto = localStorage.getItem(clave(nombre));
+    const texto = localStorage.getItem(clave(nombre, sucursalId));
     return texto ? { ...porDefecto, ...JSON.parse(texto) } : porDefecto;
   } catch {
     return porDefecto;
@@ -215,6 +432,7 @@ function hojaNueva() {
 
 function abrirHoja(html) {
   const hoja = hojaNueva();
+  hojaDesde = Date.now();
   hoja.innerHTML = html;
   const fondo = $('m-fondo-hoja');
   if (fondo.hidden) history.pushState({ capa: 'hoja' }, '');
@@ -285,11 +503,14 @@ function pedirCantidad({ titulo, mensaje = '', valor = 1, boton = 'Aceptar', per
     const entrada = hoja.querySelector('#hoja-cantidad');
     const aceptar = () => {
       const cantidad = Number(String(entrada.value).replace(',', '.'));
+      let problema = '';
       if (entrada.value === '' || !Number.isFinite(cantidad) || cantidad < 0 || (!permitirCero && cantidad === 0)) {
-        const error = hoja.querySelector('#hoja-error');
-        error.textContent = permitirCero ? 'Escribe una cantidad válida' : 'Escribe una cantidad mayor a cero';
-        error.hidden = false;
+        problema = permitirCero ? 'Escribe una cantidad válida' : 'Escribe una cantidad mayor a cero';
+      } else if (cantidad > NUMERO_MAXIMO) problema = `${entrada.value} parece un código de barras. Escribe cuántas piezas son.`;
+      if (problema) {
+        mostrarErrorHoja(problema);
         entrada.focus();
+        entrada.select();
         return;
       }
       respuesta = { cantidad: redondear(cantidad), nota: hoja.querySelector('#hoja-nota')?.value.trim() || '' };
@@ -301,6 +522,24 @@ function pedirCantidad({ titulo, mensaje = '', valor = 1, boton = 'Aceptar', per
       if (e.key === 'Enter') { e.preventDefault(); aceptar(); }
     });
   });
+}
+
+function mostrarErrorHoja(texto) {
+  const error = $('m-hoja').querySelector('#hoja-error');
+  if (!error) return aviso(texto, 'error');
+  error.textContent = texto;
+  error.hidden = false;
+  return null;
+}
+
+// Antes de guardar una hoja con precios y piezas: ¿en algún campo quedó un código de barras?
+function codigoEnLosNumeros(hoja) {
+  const campo = [...hoja.querySelectorAll('input[type="number"]')].find((c) => Number(c.value) > NUMERO_MAXIMO);
+  if (!campo) return false;
+  mostrarErrorHoja(`${campo.value} parece un código de barras: revisa ese campo`);
+  campo.focus();
+  campo.select();
+  return true;
 }
 
 // ---------- Productos ----------
@@ -477,12 +716,15 @@ function altaProducto(codigo) {
   hoja.querySelector('[data-r="si"]').addEventListener('click', async () => {
     const error = hoja.querySelector('#hoja-error');
     error.hidden = true;
+    if (codigoEnLosNumeros(hoja)) return;
     try {
+      const descripcion = hoja.querySelector('#alta-descripcion').value;
       await api('/api/productos', {
         method: 'POST',
+        unaVez: { cual: `alta:${codigo}`, que: `el producto nuevo ${descripcion.trim() || codigo}` },
         body: {
           codigo_barras: codigo,
-          descripcion: hoja.querySelector('#alta-descripcion').value,
+          descripcion,
           precio_costo: hoja.querySelector('#alta-costo').value,
           precio_venta: hoja.querySelector('#alta-venta').value,
           usa_inventario: true,
@@ -491,7 +733,6 @@ function altaProducto(codigo) {
         },
       });
       cerrarHoja();
-      for (const lista of [M.recepcion, M.conteo]) lista.noEncontrados = lista.noEncontrados.filter((c) => c !== codigo);
       aviso('Producto dado de alta', 'exito');
       const producto = await productoPorCodigo(codigo, { fresco: true });
       if (producto) usarProducto(producto);
@@ -620,6 +861,10 @@ async function moverInventario(tipo) {
   try {
     const resultado = await api(`/api/productos/${p.id}/inventario`, {
       method: 'POST',
+      unaVez: {
+        cual: `movimiento:${p.id}:${M.sucursalId}:${tipo}`,
+        que: `${{ entrada: 'la entrada de', salida: 'la salida de', ajuste: 'el ajuste a' }[tipo]} ${cantidadTexto(r.cantidad)} de ${p.descripcion}`,
+      },
       body: { tipo, cantidad: r.cantidad, nota: r.nota || (tipo === 'ajuste' ? 'Ajuste desde el celular' : ''), sucursal_id: M.sucursalId },
     });
     aviso(`Listo: ahora hay ${cantidadTexto(resultado.existencia)}`, 'exito');
@@ -700,6 +945,7 @@ function cambiarPrecio() {
   hoja.querySelector('[data-r="si"]').addEventListener('click', async () => {
     const error = hoja.querySelector('#hoja-error');
     error.hidden = true;
+    if (codigoEnLosNumeros(hoja)) return;
     try {
       await api(`/api/productos/${p.id}`, {
         method: 'PUT',
@@ -808,6 +1054,13 @@ function pintarRecepcion(nuevo = null) {
   guardarBorrador('recepcion', M.recepcion);
 }
 
+// La cantidad que se escribió en un renglón, o la que tenía si no es una cantidad
+function cantidadEscrita(entrada, anterior) {
+  const valor = Number(String(entrada.value).replace(',', '.'));
+  if (valor > NUMERO_MAXIMO) aviso(`${entrada.value} parece un código de barras, no una cantidad: se quedó en ${cantidadTexto(anterior)}`, 'error');
+  return Number.isFinite(valor) && valor >= 0 && valor <= NUMERO_MAXIMO ? redondear(valor) : anterior;
+}
+
 function cambiarRenglon(lista, campo, e, pintar) {
   const fila = e.target.closest('li[data-id]');
   if (!fila) return;
@@ -819,10 +1072,7 @@ function cambiarRenglon(lista, campo, e, pintar) {
   if (accion === 'quitar') lista.renglones = lista.renglones.filter((r) => r !== renglon);
   if (accion === 'menos') renglon[campo] = Math.max(0, redondear(renglon[campo] - paso));
   if (accion === 'mas') renglon[campo] = redondear(renglon[campo] + paso);
-  if (accion === 'cantidad' && e.type === 'change') {
-    const valor = Number(String(e.target.value).replace(',', '.'));
-    renglon[campo] = Number.isFinite(valor) && valor >= 0 ? redondear(valor) : renglon[campo];
-  }
+  if (accion === 'cantidad' && e.type === 'change') renglon[campo] = cantidadEscrita(e.target, renglon[campo]);
   // En recepción una cantidad en cero quita el producto
   if (campo === 'cantidad' && renglon.cantidad === 0) lista.renglones = lista.renglones.filter((r) => r !== renglon);
   pintar();
@@ -855,6 +1105,7 @@ $('rec-aplicar').addEventListener('click', async () => {
   try {
     const r = await api('/api/productos/inventario/lote', {
       method: 'POST',
+      unaVez: { cual: `recepcion:${M.sucursalId}`, que: `la entrada de ${cantidadTexto(piezas)} pieza(s) de ${lista.length} producto(s) en ${nombreSucursal()}` },
       body: {
         tipo: 'entrada',
         sucursal_id: M.sucursalId,
@@ -862,9 +1113,6 @@ $('rec-aplicar').addEventListener('click', async () => {
         renglones: lista.map((x) => ({ producto_id: x.producto_id, cantidad: x.cantidad })),
       },
     });
-    M.recepcion = { renglones: [], noEncontrados: [], nota: '' };
-    $('rec-nota').value = '';
-    M.porCodigo.clear();
     aviso(`Entrada aplicada: ${r.aplicados} producto(s), ${cantidadTexto(piezas)} pieza(s)${r.omitidos.length ? `. Sin control de inventario: ${r.omitidos.join(', ')}` : ''}`, 'exito');
   } catch (error) {
     aviso(error.message, 'error');
@@ -980,6 +1228,7 @@ $('con-aplicar').addEventListener('click', async () => {
   try {
     const r = await api('/api/productos/inventario/lote', {
       method: 'POST',
+      unaVez: { cual: `conteo:${M.sucursalId}`, que: `el conteo de ${lista.length} producto(s) en ${nombreSucursal()}` },
       body: {
         tipo: 'conteo',
         sucursal_id: M.sucursalId,
@@ -987,9 +1236,6 @@ $('con-aplicar').addEventListener('click', async () => {
         renglones: lista.map((x) => ({ producto_id: x.producto_id, contado: x.contado, existencia_al_contar: x.existencia_al_contar })),
       },
     });
-    M.conteo = { renglones: [], noEncontrados: [], nota: '' };
-    $('con-nota').value = '';
-    M.porCodigo.clear();
     aviso(`Conteo aplicado: ${r.aplicados} producto(s) ajustados, ${r.sin_diferencia} cuadraban`, 'exito');
   } catch (error) {
     aviso(error.message, 'error');
@@ -1037,6 +1283,16 @@ function leerCotizacion() {
 
 function guardarCotizacion() {
   try { localStorage.setItem(claveCotizacion(), JSON.stringify(M.cotizacion)); } catch { /* sin almacenamiento */ }
+}
+
+const renglonesCotizados = () => M.cotizacion.renglones.map((r) => ({ producto_id: r.producto_id, cantidad: r.cantidad, precio_unitario: r.precio }));
+
+// La sucursal y el usuario a los que se manda se quedan elegidos
+function vaciarCotizacion() {
+  M.cotizacion = { ...cotizacionVacia(), sucursal: M.cotizacion.sucursal, usuario: M.cotizacion.usuario };
+  $('cot-cliente').value = '';
+  $('cot-nota').value = '';
+  pintarCotizacion();
 }
 
 function totalCotizacion() {
@@ -1114,8 +1370,8 @@ $('cot-lista').addEventListener('change', (e) => {
   if (e.target.matches('input[data-accion="precio"]')) {
     const renglon = M.cotizacion.renglones.find((r) => r.producto_id === Number(e.target.closest('li[data-id]').dataset.id));
     const valor = Number(String(e.target.value).replace(',', '.'));
-    if (renglon && Number.isFinite(valor) && valor >= 0) renglon.precio = r2(valor);
-    else aviso('Escribe un precio válido', 'error');
+    if (renglon && Number.isFinite(valor) && valor >= 0 && valor <= NUMERO_MAXIMO) renglon.precio = r2(valor);
+    else aviso(valor > NUMERO_MAXIMO ? `${e.target.value} parece un código de barras, no un precio` : 'Escribe un precio válido', 'error');
     pintarCotizacion();
   }
 });
@@ -1188,20 +1444,16 @@ $('cot-enviar').addEventListener('click', async () => {
   try {
     const c = await api('/api/cotizaciones', {
       method: 'POST',
+      unaVez: { cual: 'cotizacion', que: `la cotización de ${dinero(totalCotizacion())} para ${destino}` },
       body: {
         destino_sucursal_id: sucursal,
         destino_usuario_id: usuario ? Number(usuario) : null,
         cliente: $('cot-cliente').value,
         nota: $('cot-nota').value,
-        renglones: lista.map((r) => ({ producto_id: r.producto_id, cantidad: r.cantidad, precio_unitario: r.precio })),
+        renglones: renglonesCotizados(),
       },
     });
-    M.cotizacion = { ...cotizacionVacia(), sucursal, usuario };
-    $('cot-cliente').value = '';
-    $('cot-nota').value = '';
-    pintarCotizacion();
     aviso(`Cotización folio ${c.folio} enviada a ${c.destino}`, 'exito');
-    cargarEnviadas();
   } catch (error) {
     aviso(error.message, 'error');
   } finally {
@@ -1212,11 +1464,7 @@ $('cot-enviar').addEventListener('click', async () => {
 $('cot-vaciar').addEventListener('click', async () => {
   if (!M.cotizacion.renglones.length) return;
   const confirmado = await confirmarHoja({ titulo: 'Vaciar cotización', mensaje: 'Se borran los productos de la cotización que estás armando.', boton: 'Vaciar', peligro: true });
-  if (!confirmado) return;
-  M.cotizacion = { ...cotizacionVacia(), sucursal: M.cotizacion.sucursal, usuario: M.cotizacion.usuario };
-  $('cot-cliente').value = '';
-  $('cot-nota').value = '';
-  pintarCotizacion();
+  if (confirmado) vaciarCotizacion();
 });
 
 function estadoCotizacion(c) {
@@ -1494,8 +1742,7 @@ $('apo-renglones').addEventListener('click', (e) => {
 $('apo-renglones').addEventListener('change', (e) => {
   if (!e.target.matches('input[data-accion="cantidad"]') || !M.revision) return;
   const id = Number(e.target.closest('li[data-renglon]').dataset.renglon);
-  const valor = Number(String(e.target.value).replace(',', '.'));
-  if (Number.isFinite(valor) && valor >= 0) M.revision.contado[id] = redondear(valor);
+  M.revision.contado[id] = cantidadEscrita(e.target, M.revision.contado[id] || 0);
   pintarRevision();
 });
 $('apo-extras').addEventListener('click', (e) => {
@@ -1590,13 +1837,13 @@ async function recibirApoyo(boton, diferencias) {
   try {
     await api(`/api/apoyos/${rev.apoyo.id}/recibir`, {
       method: 'POST',
+      unaVez: { cual: `apoyo:${rev.apoyo.id}`, que: `la recepción del apoyo folio ${rev.apoyo.folio}` },
       body: {
         renglones: rev.apoyo.renglones.map((r) => ({ id: r.id, cantidad_recibida: Math.min(rev.contado[r.id] || 0, r.cantidad) })),
         nota_recepcion: diferencias,
       },
     });
     cerrarHoja();
-    borrarRevision(rev.apoyo.id);
     M.porCodigo.clear();
     aviso(diferencias ? `Apoyo folio ${rev.apoyo.folio} recibido con diferencias (quedaron anotadas)` : `Apoyo folio ${rev.apoyo.folio} recibido completo`, 'exito');
     mostrarRevision(false);
@@ -1610,6 +1857,76 @@ async function recibirApoyo(boton, diferencias) {
       cargarApoyos({ silencioso: true });
     }
   }
+}
+
+// ---------- El lector Bluetooth escribe donde esté el cursor ----------
+// Escribe como un teclado, pero mucho más rápido que una persona, y termina con Enter. Si el cursor está en una
+// cantidad o en un precio, el código no se debe quedar ahí como si fueran piezas o pesos.
+const NUMERO_MAXIMO = 100000; // lo que acepta el servidor de un producto: más que eso es un código de barras
+let rafaga = null; // { texto, desde, ultima, campo, valor (lo que tenía ese campo) }
+let conTecla = false; // la letra llegó con su tecla: lo que sigue ("beforeinput") es la misma letra
+
+function anotarLetras(texto, e, { completo = false } = {}) {
+  // Los lectores Bluetooth a veces se atrasan un poco a la mitad del código
+  if (!rafaga || e.timeStamp - rafaga.ultima > 250) rafaga = { texto: '', desde: e.timeStamp, campo: e.target, valor: e.target.value };
+  rafaga.texto = completo ? texto : rafaga.texto + texto;
+  rafaga.ultima = e.timeStamp;
+}
+
+function esDelLector(r, ahora) {
+  const letras = r.texto.length;
+  return letras >= 4 && ahora - r.ultima <= 250 && (r.ultima - r.desde) / (letras - 1) <= (letras >= 8 ? 80 : 45);
+}
+
+window.addEventListener('keydown', (e) => {
+  conTecla = false;
+  if (!e.key || e.key === 'Shift' || e.key === 'Unidentified' || e.key === 'Process') return; // la letra llega sin su tecla
+  if (e.key === 'Enter' && !e.repeat) {
+    const leido = rafaga;
+    rafaga = null;
+    if (leido && esDelLector(leido, e.timeStamp) && atenderLector(leido, e.target)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  } else if (e.key.length !== 1 || e.repeat || e.ctrlKey || e.altKey || e.metaKey) rafaga = null;
+  else {
+    anotarLetras(e.key, e);
+    conTecla = true;
+  }
+}, true);
+
+// En algunos celulares lo que escribe el lector pasa por el teclado de la pantalla y no trae sus teclas
+window.addEventListener('beforeinput', (e) => {
+  if (conTecla) conTecla = false;
+  else if (e.data && e.inputType === 'insertText') anotarLetras(e.data, e);
+  else if (e.data && e.inputType === 'insertCompositionText') anotarLetras(e.data, e, { completo: true });
+  else rafaga = null;
+}, true);
+
+// Regresa true si el código ya se atendió (entonces el Enter del lector no se usa para nada más)
+function atenderLector(leido, destino) {
+  const enHoja = !$('m-fondo-hoja').hidden;
+  if (destino instanceof HTMLInputElement && destino.type === 'number') {
+    // Lo que tenía el campo, o lo que se alcanzó a escribir antes de escanear
+    destino.value = (destino === leido.campo && leido.valor) || destino.defaultValue;
+    if (enHoja) {
+      mostrarErrorHoja(`Se escaneó un código (${leido.texto}) en este campo y no se usó. Escribe el número; después sigue escaneando.`);
+      destino.focus();
+      destino.select();
+      return true;
+    }
+    destino.dispatchEvent(new Event('change', { bubbles: true }));
+  } else if (destino instanceof HTMLInputElement || destino instanceof HTMLTextAreaElement || destino instanceof HTMLSelectElement) {
+    return false;
+  } else if (enHoja) {
+    aviso('Primero termina con esta ventana; después vuelve a escanear', 'error');
+    return true;
+  }
+  if (Escaner.abierto() || document.querySelector('.m-captura').hidden) return false;
+  // En la lista (o con el cursor fuera de los campos) es otro producto escaneado
+  $('entrada-codigo').focus();
+  capturar(leido.texto);
+  return true;
 }
 
 // ---------- Cámara ----------
@@ -1869,6 +2186,7 @@ async function iniciar() {
   pintarEncabezado();
   cargarBorradores();
   pintarRecientes();
+  if (!revisionesIniciadas) retomarOperaciones();
   let vista = vistasEnBarra()[0];
   try { vista = localStorage.getItem(`farmacia.movil.${M.usuario.id}.vista`) || vista; } catch { /* sin almacenamiento */ }
   mostrarVista(vista);

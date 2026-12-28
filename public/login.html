@@ -52,6 +52,12 @@
         cerrar.addEventListener('click', () => window.farmaciaEscritorio.cerrarPrograma());
       }
     }
+    // Se le cambió algo a la cuenta mientras tenía la sesión abierta
+    if (new URLSearchParams(location.search).get('motivo') === 'cuenta') {
+      const error = document.getElementById('error-login');
+      error.textContent = 'Se cerró tu sesión porque tu cuenta cambió (contraseña, permisos o farmacia) o se dio de baja. Vuelve a entrar; si no puedes, pregúntale al administrador.';
+      error.hidden = false;
+    }
     document.getElementById('form-login').addEventListener('submit', async (e) => {
       e.preventDefault();
       const error = document.getElementById('error-login');

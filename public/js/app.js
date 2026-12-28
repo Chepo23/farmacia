@@ -58,7 +58,8 @@ async function pedirAlServidor(ruta, opciones) {
     throw new Error('No hay comunicación con el servidor de la farmacia. Revisa que el programa esté abierto.');
   }
   if (r.status === 401 && !ruta.startsWith('/api/auth/login')) {
-    location.href = '/login.html';
+    const { codigo } = await r.json().catch(() => ({}));
+    location.href = `/login.html${codigo === 'CUENTA_CAMBIO' ? '?motivo=cuenta' : ''}`;
     throw new Error('Sesión expirada');
   }
   const datos = await r.json().catch(() => ({}));
@@ -79,10 +80,10 @@ function dinero(n) {
 
 const enDolares = (n) => `${(Number(n) || 0).toFixed(2)} USD`;
 
+// El texto queda igual de seguro dentro de una etiqueta que entre las comillas de un atributo:
+// un producto VENDA 5" X 5M no corta el value="…" donde se edita
 function escaparHtml(texto) {
-  const div = document.createElement('div');
-  div.textContent = texto ?? '';
-  return div.innerHTML;
+  return String(texto ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 let temporizadorAviso = null;

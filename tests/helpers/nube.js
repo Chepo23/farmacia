@@ -30,7 +30,7 @@ function crearCodigo(db, usuarioId, { minutos = 15, usado = null, codigo = codig
   return codigo;
 }
 
-async function crearNube(central, { origenesPermitidos = ['*'] } = {}) {
+async function crearNube(central, { origenesPermitidos = ['*'], enSegundoPlano = undefined } = {}) {
   if (/supabase\.co/i.test(central.url)) throw new Error('Las pruebas nunca deben usar un Supabase real');
   const supabase = createClient(central.url, central.key, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -41,6 +41,7 @@ async function crearNube(central, { origenesPermitidos = ['*'] } = {}) {
   const manejar = crearManejador({
     supabase,
     origenesPermitidos,
+    enSegundoPlano,
     // La misma hora que las computadoras de prueba (la de esta máquina), como en producción con
     // FARMACIA_ZONA_HORARIA = la zona de las farmacias
     zona: Intl.DateTimeFormat().resolvedOptions().timeZone,

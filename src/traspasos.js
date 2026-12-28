@@ -9,6 +9,7 @@ const db = require('./db');
 const catalogo = require('./catalogo');
 const inventario = require('./inventario');
 const { ErrorApp, modoCentral, centralDisponible, consultar, leer, sb } = require('./central');
+const { altaUnica } = require('./altas');
 
 const redondear = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const numeroONulo = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -347,6 +348,47 @@ async function traerApoyos({ ids = null, sucursalId = null, limite = 200 } = {})
   }
 }
 
+// Un apoyo con sus renglones, de la copia de esta computadora
+function cargarApoyo(id) {
+  const apoyo = db
+    .prepare(
+      `SELECT a.*,
+              o.nombre AS origen, o.direccion AS origen_direccion, o.telefono AS origen_telefono,
+              d.nombre AS destino, d.direccion AS destino_direccion, d.telefono AS destino_telefono,
+              uc.nombre AS creador, ue.nombre AS remitente, ur.nombre AS receptor, ux.nombre AS cancelador,
+              (SELECT pe.folio FROM pedidos pe WHERE pe.id = a.pedido_id) AS pedido_folio
+       FROM apoyos a
+       JOIN sucursales o ON o.id = a.origen_id
+       JOIN sucursales d ON d.id = a.destino_id
+       LEFT JOIN usuarios uc ON uc.id = a.creado_por
+       LEFT JOIN usuarios ue ON ue.id = a.enviado_por
+       LEFT JOIN usuarios ur ON ur.id = a.recibido_por
+       LEFT JOIN usuarios ux ON ux.id = a.cancelado_por
+       WHERE a.id = ?`
+    )
+    .get(id);
+  if (!apoyo) return null;
+
+  apoyo.renglones = db
+    .prepare(
+      `SELECT d.*, COALESCE(p.usa_inventario, 1) AS usa_inventario
+       FROM apoyo_detalle d
+       LEFT JOIN productos p ON p.id = d.producto_id
+       WHERE d.apoyo_id = ?
+       ORDER BY d.id`
+    )
+    .all(apoyo.id);
+
+  apoyo.piezas = redondear(apoyo.renglones.reduce((t, r) => t + r.cantidad, 0));
+  apoyo.total_costo = redondear(apoyo.renglones.reduce((t, r) => t + r.importe, 0));
+  apoyo.total_publico = redondear(apoyo.renglones.reduce((t, r) => t + r.precio_venta * r.cantidad, 0));
+  apoyo.piezas_recibidas = redondear(apoyo.renglones.reduce((t, r) => t + (r.cantidad_recibida ?? 0), 0));
+  apoyo.faltantes = redondear(
+    apoyo.renglones.reduce((t, r) => t + (r.cantidad_recibida == null ? 0 : r.cantidad - r.cantidad_recibida), 0)
+  );
+  return apoyo;
+}
+
 // Avisos de la pestaña: apoyos por recibir y pedidos por surtir
 async function contarPendientes(usuario) {
   const sucursalId = Number(usuario.sucursal_id);
@@ -408,17 +450,34 @@ async function siguienteFolio(tabla, campo, valor) {
 
 // Actualiza un apoyo o pedido. Con estadoEsperado solo cambia si sigue en ese estado
 // (así dos computadoras no pueden procesar lo mismo). Devuelve true si lo cambió.
-async function actualizar(tabla, id, cambios, { estadoEsperado = null } = {}) {
+// siSigue: además, en la central, solo si esas columnas valen eso
+async function actualizar(tabla, id, cambios, { estadoEsperado = null, siSigue = {} } = {}) {
   const estados = estadoEsperado ? [].concat(estadoEsperado) : null;
   if (modoCentral()) {
     let consulta = sb().from(tabla).update({ ...paraCentral(cambios), updated_at: new Date().toISOString() }).eq('id', Number(id));
     if (estados) consulta = consulta.in('estado', estados);
+    for (const [campo, valor] of Object.entries(siSigue)) consulta = consulta.eq(campo, valor);
     const { data } = await consultar(consulta.select('id'));
     if (!data || data.length === 0) return false;
-    if (tabla === 'apoyos') await traerApoyos({ ids: [id] });
-    else await traerPedidos({ ids: [id] });
+    await reflejarCambio(tabla, id, cambios);
     return true;
   }
+  return actualizarLocal(tabla, id, cambios, estados);
+}
+
+// El cambio ya quedó en la central: se trae a la copia de esta computadora y, si en ese momento no se puede, se le
+// hace el mismo cambio (que la pantalla no diga "borrador" de un apoyo que ya se envió)
+async function reflejarCambio(tabla, id, cambios) {
+  let traido = false;
+  try {
+    traido = await (tabla === 'apoyos' ? traerApoyos({ ids: [id] }) : traerPedidos({ ids: [id] }));
+  } catch (error) {
+    console.error('No se pudo traer de la central lo que se acaba de cambiar:', error.message);
+  }
+  if (!traido) actualizarLocal(tabla, id, cambios);
+}
+
+function actualizarLocal(tabla, id, cambios, estados = null) {
   const locales = paraLocal(cambios);
   const campos = Object.keys(locales);
   const info = db
@@ -430,50 +489,77 @@ async function actualizar(tabla, id, cambios, { estadoEsperado = null } = {}) {
   return info.changes > 0;
 }
 
+// Un pedido o un apoyo nuevo en la central, con el folio que sigue
+async function borradorNuevo(tabla, campoFolio, datos) {
+  let folio;
+  const { fila } = await altaUnica({
+    tabla,
+    campo: 'creado',
+    clave: JSON.stringify(datos),
+    sirve: (f) => f.estado === 'borrador',
+    revisar: async () => { folio = await siguienteFolio(tabla, campoFolio, datos[campoFolio]); },
+    insertar: (marca) => insertarCentral(tabla, { ...datos, folio, estado: 'borrador', nota: '', creado: marca }),
+  });
+  return fila;
+}
+
 async function crearPedido({ sucursalId, usuarioId }) {
-  const folio = await siguienteFolio('pedidos', 'sucursal_id', sucursalId);
   if (modoCentral()) {
-    const fila = await insertarCentral('pedidos', {
-      folio, sucursal_id: Number(sucursalId), estado: 'borrador', nota: '', creado_por: usuarioId,
-      creado: new Date().toISOString(),
-    });
+    const fila = await borradorNuevo('pedidos', 'sucursal_id', { sucursal_id: Number(sucursalId), creado_por: usuarioId });
     await prepararEspejo({ pedidos: [fila] });
     return Number(fila.id);
   }
   return Number(db.prepare('INSERT INTO pedidos (folio, sucursal_id, creado_por) VALUES (?, ?, ?)')
-    .run(folio, sucursalId, usuarioId).lastInsertRowid);
+    .run(await siguienteFolio('pedidos', 'sucursal_id', sucursalId), sucursalId, usuarioId).lastInsertRowid);
 }
 
 async function crearApoyo({ origenId, destinoId, pedidoId = null, usuarioId }) {
-  const folio = await siguienteFolio('apoyos', 'origen_id', origenId);
   if (modoCentral()) {
-    const fila = await insertarCentral('apoyos', {
-      folio, origen_id: Number(origenId), destino_id: Number(destinoId), pedido_id: pedidoId ? Number(pedidoId) : null,
-      estado: 'borrador', nota: '', creado_por: usuarioId, creado: new Date().toISOString(),
+    const fila = await borradorNuevo('apoyos', 'origen_id', {
+      origen_id: Number(origenId), destino_id: Number(destinoId), pedido_id: pedidoId ? Number(pedidoId) : null, creado_por: usuarioId,
     });
     await traerApoyos({ ids: [fila.id] });
     return Number(fila.id);
   }
   return Number(db
     .prepare('INSERT INTO apoyos (folio, origen_id, destino_id, pedido_id, creado_por) VALUES (?, ?, ?, ?, ?)')
-    .run(folio, origenId, destinoId, pedidoId || null, usuarioId).lastInsertRowid);
+    .run(await siguienteFolio('apoyos', 'origen_id', origenId), origenId, destinoId, pedidoId || null, usuarioId).lastInsertRowid);
+}
+
+// Un renglón de apoyo con los precios de hoy
+const renglonApoyo = (apoyoId, producto, cantidad) => ({
+  apoyo_id: Number(apoyoId),
+  producto_id: producto.id,
+  codigo_barras: producto.codigo_barras,
+  descripcion: producto.descripcion,
+  cantidad: redondear(cantidad),
+  precio_costo: producto.precio_costo,
+  precio_venta: producto.precio_venta,
+  precio_mayoreo: producto.precio_mayoreo,
+  importe: redondear(producto.precio_costo * cantidad),
+});
+
+// Suma a un apoyo en borrador todo lo que pidió una sucursal: lista = [{ producto, cantidad }]. En la central entra
+// junto, en una sola petición: si se corta el internet, el apoyo no se queda con una parte del pedido.
+async function sumarRenglonesApoyo(apoyoId, lista) {
+  if (!lista.length) return;
+  if (!modoCentral()) {
+    for (const { producto, cantidad } of lista) await sumarRenglonApoyo(apoyoId, producto, cantidad);
+    return;
+  }
+  const llevaba = new Map(db.prepare('SELECT producto_id, cantidad FROM apoyo_detalle WHERE apoyo_id = ?').all(apoyoId).map((r) => [r.producto_id, r.cantidad]));
+  await consultar(sb().from('apoyo_detalle').upsert(
+    lista.map(({ producto, cantidad }) => renglonApoyo(apoyoId, producto, cantidad + (llevaba.get(producto.id) || 0))),
+    { onConflict: 'apoyo_id,producto_id' }
+  ));
+  await traerApoyos({ ids: [apoyoId] });
 }
 
 // Agrega (o suma a) el renglón de un producto en un apoyo en borrador, con los precios de hoy
 async function sumarRenglonApoyo(apoyoId, producto, cantidad) {
   const existente = db.prepare('SELECT * FROM apoyo_detalle WHERE apoyo_id = ? AND producto_id = ?').get(apoyoId, producto.id);
   if (existente) return cambiarCantidadApoyo(apoyoId, existente.id, redondear(existente.cantidad + cantidad));
-  const fila = {
-    apoyo_id: Number(apoyoId),
-    producto_id: producto.id,
-    codigo_barras: producto.codigo_barras,
-    descripcion: producto.descripcion,
-    cantidad: redondear(cantidad),
-    precio_costo: producto.precio_costo,
-    precio_venta: producto.precio_venta,
-    precio_mayoreo: producto.precio_mayoreo,
-    importe: redondear(producto.precio_costo * cantidad),
-  };
+  const fila = renglonApoyo(apoyoId, producto, cantidad);
   if (modoCentral()) {
     try {
       await insertarCentral('apoyo_detalle', fila);
@@ -586,29 +672,32 @@ async function quitarRenglonPedido(pedidoId, renglonId) {
   db.prepare('DELETE FROM pedido_detalle WHERE id = ? AND pedido_id = ?').run(renglonId, pedidoId);
 }
 
-// Suma (signo 1) o regresa (signo -1) lo surtido de un pedido por los renglones de un apoyo
-async function ajustarSurtido(pedidoId, renglones, signo) {
-  if (!pedidoId || !renglones.length) return;
+// Lo surtido de un pedido: lo que llevan sus apoyos enviados o recibidos. Se vuelve a sumar completo, así se puede
+// repetir (por ejemplo, después de un corte de internet) sin que cambie nada.
+async function actualizarSurtido(pedidoId) {
   if (modoCentral()) {
-    const { data } = await consultar(sb().from('pedido_detalle').select('id,producto_id,cantidad_surtida').eq('pedido_id', Number(pedidoId)));
-    const porProducto = new Map((data || []).map((d) => [Number(d.producto_id), d]));
-    for (const r of renglones) {
-      const fila = porProducto.get(Number(r.producto_id));
-      if (!fila) continue;
-      await consultar(sb().from('pedido_detalle')
-        .update({ cantidad_surtida: Math.max(redondear(Number(fila.cantidad_surtida) + signo * r.cantidad), 0) })
-        .eq('id', fila.id));
+    const { data: apoyos } = await consultar(
+      sb().from('apoyos').select('id').eq('pedido_id', Number(pedidoId)).in('estado', ['enviado', 'recibido'])
+    );
+    const surtido = new Map();
+    for (const d of await detallesDe('apoyo_detalle', 'apoyo_id', (apoyos || []).map((a) => a.id))) {
+      surtido.set(Number(d.producto_id), redondear((surtido.get(Number(d.producto_id)) || 0) + Number(d.cantidad)));
+    }
+    for (const fila of await detallesDe('pedido_detalle', 'pedido_id', [pedidoId])) {
+      const cantidad = surtido.get(Number(fila.producto_id)) || 0;
+      if (cantidad === redondear(fila.cantidad_surtida)) continue;
+      await consultar(sb().from('pedido_detalle').update({ cantidad_surtida: cantidad }).eq('id', fila.id));
     }
     await traerPedidos({ ids: [pedidoId] });
     return;
   }
-  const cambiar = db.prepare(
-    `UPDATE pedido_detalle SET cantidad_surtida = MAX(ROUND(cantidad_surtida + ?, 2), 0)
-     WHERE pedido_id = ? AND producto_id = ?`
-  );
-  db.transaction(() => {
-    for (const r of renglones) cambiar.run(signo * r.cantidad, pedidoId, r.producto_id);
-  })();
+  db.prepare(
+    `UPDATE pedido_detalle SET cantidad_surtida = (
+       SELECT ROUND(COALESCE(SUM(d.cantidad), 0), 2) FROM apoyo_detalle d JOIN apoyos a ON a.id = d.apoyo_id
+       WHERE a.pedido_id = pedido_detalle.pedido_id AND a.estado IN ('enviado', 'recibido')
+         AND d.producto_id = pedido_detalle.producto_id)
+     WHERE pedido_id = ?`
+  ).run(pedidoId);
 }
 
 // ¿El pedido tiene otros apoyos que no estén cancelados?
@@ -630,20 +719,23 @@ async function otrosApoyosActivos(pedidoId, apoyoId) {
 }
 
 module.exports = {
+  cargarApoyo,
   otrosApoyosActivos,
   asegurarUsuarios,
   traerPedidos,
   traerApoyos,
   contarPendientes,
   actualizar,
+  reflejarCambio,
   crearPedido,
   crearApoyo,
   sumarRenglonApoyo,
+  sumarRenglonesApoyo,
   cambiarCantidadApoyo,
   quitarRenglonApoyo,
   marcarRecibido,
   sumarRenglonPedido,
   cambiarCantidadPedido,
   quitarRenglonPedido,
-  ajustarSurtido,
+  actualizarSurtido,
 };

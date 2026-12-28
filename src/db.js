@@ -300,6 +300,36 @@ CREATE TABLE IF NOT EXISTS cotizaciones_por_soltar (
   PRIMARY KEY (cotizacion_id, marca)
 );
 
+-- Apoyos que se están enviando, recibiendo o cancelando en la central. Si se corta el internet a la mitad, aquí queda
+-- lo que falta y se termina al volver la conexión (ver src/estado-apoyo.js)
+CREATE TABLE IF NOT EXISTS apoyos_a_medias (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  apoyo_id INTEGER NOT NULL,
+  operacion TEXT NOT NULL,
+  etapa TEXT NOT NULL,
+  marca TEXT NOT NULL,
+  leido TEXT NOT NULL,
+  datos TEXT NOT NULL,
+  creado TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- Altas (sucursal, usuario, producto, cotización, pedido, apoyo) que se mandaron a la central y no se supo si
+-- entraron: al repetirlas se busca primero la anterior (ver src/altas.js)
+CREATE TABLE IF NOT EXISTS altas_en_duda (
+  tabla TEXT NOT NULL,
+  clave TEXT NOT NULL,
+  marca TEXT NOT NULL,
+  creado TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- Lo que mandan los celulares por esta computadora: con su clave se sabe si ya se hizo (ver src/operaciones.js)
+CREATE TABLE IF NOT EXISTS operaciones_celular (
+  clave TEXT PRIMARY KEY,
+  estado TEXT NOT NULL,
+  respuesta TEXT,
+  creado TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 -- Registro de cambios (precios, altas, usuarios, cancelaciones, cortes, salidas de efectivo...).
 -- Con Supabase se sube a la central para que lo vea el jefe; "subido" marca lo que ya llegó.
 CREATE TABLE IF NOT EXISTS bitacora (

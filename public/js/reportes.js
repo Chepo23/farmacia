@@ -16,15 +16,40 @@ function filtroSucursal() {
     : '';
 }
 
+// Sumar varios meses tarda: mientras, no se cambia el periodo ni se pide otro encima, y los números del periodo
+// anterior se ven apagados para que nadie los tome por los nuevos
+let calculandoReporte = false;
+
 async function generarReporte() {
+  if (calculandoReporte) return;
+  calculandoReporte = true;
   const desde = document.getElementById('reporte-desde').value || fechaHoy();
   const hasta = document.getElementById('reporte-hasta').value || fechaHoy();
+  const boton = document.getElementById('boton-generar-reporte');
+  const franja = document.getElementById('rep-aviso-modo');
+  const controles = ['reporte-desde', 'reporte-hasta', 'reporte-sucursal'].map((id) => document.getElementById(id));
+  const ruta = `/api/reportes/ventas?desde=${desde}&hasta=${hasta}${filtroSucursal()}`;
+  [boton, ...controles].forEach((c) => { c.disabled = true; });
+  const tarda = setTimeout(() => {
+    boton.textContent = 'Calculando…';
+    franja.hidden = false;
+    franja.className = 'franja-aviso info calculando';
+    franja.textContent = 'Sumando las ventas de todo el periodo. Si son varios meses puede tardar.';
+  }, 600);
   let r;
   try {
-    r = await api(`/api/reportes/ventas?desde=${desde}&hasta=${hasta}${filtroSucursal()}`);
+    r = await api(ruta);
   } catch (err) {
     aviso(err.message, 'error');
+    franja.hidden = false;
+    franja.className = 'franja-aviso calculando';
+    franja.textContent = `No se pudo calcular este periodo; los números de abajo son de antes. ${err.message}`;
     return;
+  } finally {
+    clearTimeout(tarda);
+    calculandoReporte = false;
+    boton.textContent = 'Generar';
+    [boton, ...controles].forEach((c) => { c.disabled = false; });
   }
   const poner = (id, texto) => { document.getElementById(id).textContent = texto; };
   poner('rep-total', dinero(r.total_vendido));

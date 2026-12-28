@@ -162,6 +162,10 @@ Si un usuario se da de baja, sus celulares dejan de entrar.
   cada pieza del estante; al terminar **Aplicar ajustes**.
 - Las listas de recibir y contar **se guardan en el celular**: si se va la señal o se cierra la app,
   no se pierde lo escaneado. Para aplicarlas se necesita internet.
+- **Si la señal se corta justo al guardar** (una entrada, una merma, un conteo, un producto nuevo, una cotización o un
+  apoyo), **no lo captures otra vez**: la app pregunta sola si se guardó. Mientras lo sabe, arriba dice **Falta confirmar
+  si se guardó…**. Después dice **Sí se guardó** (y lo quita de la lista) o **No se alcanzó a guardar** (la lista sigue ahí
+  para volver a aplicarla). Si se cierra la app, lo revisa al abrirla.
 - Mientras el mismo código siga frente a la cámara no se cuenta dos veces. Para otra pieza igual,
   aparta el celular y vuelve a apuntar, o toca **+1**.
 - Cada usuario trabaja con el inventario de **su** sucursal. El administrador de la central elige la
@@ -227,7 +231,9 @@ siempre (F12):
   **Cámara** para cambiar de lente. En lugares oscuros usa **Linterna** (en Android).
 - iPhone: si no aparece la cámara, revisa **Ajustes → Safari → Cámara → Permitir**.
 - Lector de código de barras Bluetooth: emparéjalo con el celular, toca el campo
-  **Código o nombre del producto** y escanea. Para pedidos grandes suele ser lo más rápido.
+  **Código o nombre del producto** y escanea. Para pedidos grandes suele ser lo más rápido. Si el cursor
+  estaba en una cantidad o en un precio, el código no se queda ahí como si fueran piezas: en la lista entra como otro
+  producto escaneado, y en una ventana avisa que no se usó.
 - Si un código no está en el catálogo, la app lo anota para que la central lo dé de alta
   (el administrador de la central puede darlo de alta desde el mismo celular).
 

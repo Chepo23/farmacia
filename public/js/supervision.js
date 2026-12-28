@@ -202,6 +202,19 @@ async function revisarAvisoSup() {
   } catch { /* sin conexión: se intenta más tarde */ }
 }
 
+// Las listas por fechas pintan solo lo último que se pidió: un periodo largo tarda más y su respuesta podría
+// llegar después de la de otro periodo pedido más tarde. Mientras carga otro periodo no hay "Cargar más", que
+// juntaría renglones del anterior
+const supPedidos = {};
+function supVigente(lista) {
+  const mio = (supPedidos[lista] || 0) + 1;
+  supPedidos[lista] = mio;
+  return () => supPedidos[lista] === mio;
+}
+
+// El calendario avisa también con el año a medio escribir (0202): esa fecha todavía no se busca
+const supFechaLista = (campo) => campo.type !== 'date' || !campo.value || campo.value >= '2000';
+
 // ---------- Movimientos ----------
 function filaMovimientoSup(m) {
   const cantidad = m.delta == null ? `= ${supNumero(m.cantidad)}` : `${m.delta > 0 ? '+' : '−'}${supNumero(Math.abs(m.delta))}`;
@@ -229,14 +242,19 @@ async function cargarMovimientosSup({ mas = false } = {}) {
     if (valor) parametros.set(campo, valor);
   }
   const cuerpo = document.getElementById('sup-mov-cuerpo');
-  if (!mas) cuerpo.innerHTML = '<tr><td colspan="9">Cargando…</td></tr>';
+  const vigente = supVigente('movimientos');
+  if (!mas) {
+    cuerpo.innerHTML = '<tr><td colspan="9">Cargando…</td></tr>';
+    document.getElementById('sup-mov-mas').hidden = true;
+  }
   let r;
   try {
     r = await api(`/api/movimientos?${parametros}`);
   } catch (error) {
-    cuerpo.innerHTML = `<tr><td colspan="9">${escaparHtml(error.message)}</td></tr>`;
+    if (vigente()) cuerpo.innerHTML = `<tr><td colspan="9">${escaparHtml(error.message)}</td></tr>`;
     return;
   }
+  if (!vigente()) return;
   const yaHabia = mas ? Sup.movs.lista.length : 0;
   Sup.movs.lista = mas ? [...Sup.movs.lista, ...r.movimientos] : r.movimientos;
   Sup.movs.siguiente = r.siguiente;
@@ -704,14 +722,19 @@ async function cargarCambiosSup({ mas = false } = {}) {
     if (valor) parametros.set(campo, valor);
   }
   const cuerpo = document.getElementById('sup-cam-cuerpo');
-  if (!mas) cuerpo.innerHTML = '<tr><td colspan="5">Cargando…</td></tr>';
+  const vigente = supVigente('cambios');
+  if (!mas) {
+    cuerpo.innerHTML = '<tr><td colspan="5">Cargando…</td></tr>';
+    document.getElementById('sup-cam-mas').hidden = true;
+  }
   let r;
   try {
     r = await api(`/api/bitacora?${parametros}`);
   } catch (error) {
-    cuerpo.innerHTML = `<tr><td colspan="5">${escaparHtml(error.message)}</td></tr>`;
+    if (vigente()) cuerpo.innerHTML = `<tr><td colspan="5">${escaparHtml(error.message)}</td></tr>`;
     return;
   }
+  if (!vigente()) return;
   Sup.cambios.lista = mas ? [...Sup.cambios.lista, ...r.cambios] : r.cambios;
   Sup.cambios.siguiente = r.siguiente;
   const avisoLocal = document.getElementById('sup-cam-aviso');
@@ -733,9 +756,11 @@ async function cargarCortesSup() {
   const sucursal = document.getElementById('sup-cor-sucursal').value;
   if (sucursal) parametros.set('sucursal_id', sucursal);
   const cuerpo = document.getElementById('sup-cor-cuerpo');
+  const vigente = supVigente('cortes');
   cuerpo.innerHTML = '<tr><td colspan="9">Cargando…</td></tr>';
   try {
     const r = await api(`/api/ventas-central/cortes?${parametros}`);
+    if (!vigente()) return;
     cuerpo.innerHTML = r.cortes.map((c) => `<tr>
       <td style="white-space:nowrap">${escaparHtml(supFecha(c.fecha))}</td><td>${escaparHtml(c.sucursal)}${c.caja ? ` <small class="texto-suave">${escaparHtml(c.caja)}</small>` : ''}</td>
       <td>${escaparHtml(c.usuario)}</td><td class="num">${c.num_ventas}</td><td class="num">${dinero(c.total_vendido)}</td>
@@ -744,7 +769,7 @@ async function cargarCortesSup() {
         <button class="boton chico" type="button" data-imprimir-corte="${c.id}"><svg class="icono"><use href="#i-imprimir"/></svg>Reimprimir</button></td></tr>`).join('')
       || '<tr><td colspan="9">No hay cortes en estas fechas.</td></tr>';
   } catch (error) {
-    cuerpo.innerHTML = `<tr><td colspan="9">${escaparHtml(error.message)}</td></tr>`;
+    if (vigente()) cuerpo.innerHTML = `<tr><td colspan="9">${escaparHtml(error.message)}</td></tr>`;
   }
 }
 
@@ -822,7 +847,9 @@ async function cargarCreditosSup() {
 
 // ---------- Eventos ----------
 document.getElementById('sup-cor-buscar').addEventListener('click', () => cargarCortesSup());
-for (const id of ['sup-cor-desde', 'sup-cor-hasta', 'sup-cor-sucursal']) document.getElementById(id).addEventListener('change', () => cargarCortesSup());
+for (const id of ['sup-cor-desde', 'sup-cor-hasta', 'sup-cor-sucursal']) {
+  document.getElementById(id).addEventListener('change', (e) => { if (supFechaLista(e.target)) cargarCortesSup(); });
+}
 document.getElementById('sup-cre-buscar').addEventListener('click', () => cargarCreditosSup());
 document.getElementById('sup-cre-sucursal').addEventListener('change', () => cargarCreditosSup());
 document.querySelectorAll('[data-vista-sup]').forEach((b) => b.addEventListener('click', () => mostrarVistaSup(b.dataset.vistaSup)));
@@ -832,12 +859,12 @@ document.getElementById('sup-mov-producto').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); cargarMovimientosSup(); }
 });
 for (const id of ['sup-mov-desde', 'sup-mov-hasta', 'sup-mov-sucursal', 'sup-mov-tipo', 'sup-mov-usuario']) {
-  document.getElementById(id).addEventListener('change', () => cargarMovimientosSup());
+  document.getElementById(id).addEventListener('change', (e) => { if (supFechaLista(e.target)) cargarMovimientosSup(); });
 }
 document.getElementById('sup-mov-mas').addEventListener('click', () => cargarMovimientosSup({ mas: true }));
 document.getElementById('sup-cam-buscar').addEventListener('click', () => cargarCambiosSup());
 for (const id of ['sup-cam-desde', 'sup-cam-hasta', 'sup-cam-sucursal', 'sup-cam-usuario', 'sup-cam-grupo']) {
-  document.getElementById(id).addEventListener('change', () => cargarCambiosSup());
+  document.getElementById(id).addEventListener('change', (e) => { if (supFechaLista(e.target)) cargarCambiosSup(); });
 }
 document.getElementById('sup-cam-mas').addEventListener('click', () => cargarCambiosSup({ mas: true }));
 document.getElementById('sup-conteos-actualizar').addEventListener('click', () => cargarConteosSup());

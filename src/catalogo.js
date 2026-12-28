@@ -6,6 +6,7 @@
 // siempre puede escanear.
 const db = require('./db');
 const { ErrorApp, modoCentral, centralDisponible, consultar, leer, sb } = require('./central');
+const { altaUnica } = require('./altas');
 const { codigosIguales, conCodigo, filtroBusqueda, ordenarEncontrados } = require('../supabase/functions/movil/busqueda.mjs');
 
 const COLUMNAS_BASE =
@@ -309,23 +310,34 @@ async function escribirProducto(construir, datos) {
 
 async function crear(datos) {
   if (modoCentral()) {
-    if (datos.codigo_barras) {
-      const { data: existente } = await consultar(
-        conCodigo(sb().from('productos').select('id'), datos.codigo_barras).limit(1)
-      );
-      if (existente && existente.length) throw errorCodigoDuplicado();
-    }
+    let fila;
+    let repetida;
     try {
-      const { data } = await escribirProducto(
-        (fila, columnas) => sb().from('productos').insert({ ...fila, activo: true }).select(columnas).single(),
-        datos
-      );
-      guardarLocal([data]);
-      return normalizar(data);
+      ({ fila, repetida } = await altaUnica({
+        tabla: 'productos',
+        clave: (datos.codigo_barras || datos.descripcion).toLowerCase(),
+        sirve: (p) => p.activo !== false,
+        async revisar() {
+          const { data: existente } = await consultar(datos.codigo_barras
+            ? conCodigo(sb().from('productos').select('id'), datos.codigo_barras).limit(1)
+            : sb().from('productos').select('id').limit(0));
+          if (existente && existente.length) throw errorCodigoDuplicado();
+        },
+        async insertar(marca) {
+          const { data } = await escribirProducto(
+            (nueva, columnas) => sb().from('productos').insert({ ...nueva, activo: true, created_at: marca }).select(columnas).single(),
+            datos
+          );
+          return data;
+        },
+      }));
     } catch (error) {
       if (esDuplicado(error)) throw errorCodigoDuplicado();
       throw error;
     }
+    if (repetida) return actualizar(fila.id, datos); // por si se corrigió algo antes de guardarlo otra vez
+    guardarLocal([fila]);
+    return normalizar(fila);
   }
   if (codigosIguales(datos.codigo_barras).slice(1).some((c) => db.prepare('SELECT 1 FROM productos WHERE codigo_barras = ?').get(c))) {
     throw errorCodigoDuplicado();

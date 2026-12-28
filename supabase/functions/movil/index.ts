@@ -30,4 +30,9 @@ const origenesPermitidos = (Deno.env.get('MOVIL_ORIGENES') || '*')
   .map((origen) => origen.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
-Deno.serve(crearManejador({ supabase, origenesPermitidos, zona: Deno.env.get('FARMACIA_ZONA_HORARIA') || undefined }));
+// Si el celular se queda sin señal a la mitad, Supabase no apaga la función hasta que termine de guardar
+const enSegundoPlano = (trabajo) => {
+  if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(trabajo);
+};
+
+Deno.serve(crearManejador({ supabase, origenesPermitidos, zona: Deno.env.get('FARMACIA_ZONA_HORARIA') || undefined, enSegundoPlano }));

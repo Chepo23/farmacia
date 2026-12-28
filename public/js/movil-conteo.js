@@ -168,8 +168,10 @@ function actualizarRenglonDia(renglon) {
 }
 
 function informarDia(texto, { error = false } = {}) {
-  if (Escaner.abierto()) Escaner.informar(texto, { error });
-  else aviso(texto.replace(/<[^>]+>/g, ''), error ? 'error' : 'exito');
+  if (Escaner.abierto()) return Escaner.informar(texto, { error });
+  // El aviso es puro texto: sin etiquetas y con las comillas del nombre como son
+  const enTexto = new DOMParser().parseFromString(texto, 'text/html').body.textContent;
+  return aviso(enTexto, error ? 'error' : 'exito');
 }
 
 const renglonDiaPorCodigo = (codigo) => (M.dia.conteo?.renglones || []).find((r) => mismoCodigo(r.codigo_barras, codigo));
@@ -235,7 +237,11 @@ async function contarRenglonDia(renglon) {
   if (!r) return null;
   let respuesta;
   try {
-    respuesta = await api(`/api/conteos/${M.dia.conteo.id}/contar`, { method: 'POST', body: { renglon_id: renglon.id, contado: r.cantidad } });
+    respuesta = await api(`/api/conteos/${M.dia.conteo.id}/contar`, {
+      method: 'POST',
+      unaVez: { cual: `dia:${renglon.id}`, que: `el conteo de ${renglon.descripcion}` },
+      body: { renglon_id: renglon.id, contado: r.cantidad },
+    });
   } catch (error) {
     informarDia(escaparHtml(error.message), { error: true });
     if (['CONTEO_CERRADO', 'YA_CONTADO'].includes(error.codigo)) cargarDia({ silencioso: true });

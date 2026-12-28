@@ -46,6 +46,17 @@ function conservarTemporales() {
 
 const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Espera a que la condición regrese algo (y lo regresa). mensaje: texto, o función que lo arma al fallar. */
+async function hasta(condicion, mensaje, ms = 8000) {
+  const limite = Date.now() + ms;
+  for (;;) {
+    const valor = await condicion();
+    if (valor) return valor;
+    if (Date.now() > limite) throw new Error(typeof mensaje === 'function' ? mensaje() : mensaje);
+    await esperar(50);
+  }
+}
+
 /**
  * Borra un directorio temporal del arnés. En Windows los archivos SQLite pueden quedar
  * bloqueados unos milisegundos después de que el proceso termina, por eso se reintenta.
@@ -64,4 +75,4 @@ async function borrarDir(dir) {
   }
 }
 
-module.exports = { REPO, dentroDe, directorioBase, crearDirTemporal, borrarDir, conservarTemporales, esperar };
+module.exports = { REPO, dentroDe, directorioBase, crearDirTemporal, borrarDir, conservarTemporales, esperar, hasta };

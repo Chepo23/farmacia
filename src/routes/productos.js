@@ -7,7 +7,7 @@ const catalogo = require('../catalogo');
 const inventario = require('../inventario');
 const bitacora = require('../bitacora');
 const { ErrorApp, manejar } = require('../central');
-const { describirCambiosProducto } = require('../../supabase/functions/movil/supervision.mjs');
+const { codigoEnPiezas, describirCambiosProducto } = require('../../supabase/functions/movil/supervision.mjs');
 
 const router = express.Router();
 
@@ -28,6 +28,12 @@ function sucursalPermitida(req, sucursalId) {
     throw new ErrorApp('Sucursal no válida');
   }
   return sucursal;
+}
+
+// Las piezas que escribe una persona: ninguna es un código de barras que cayó en la cantidad
+function revisarPiezas(...cantidades) {
+  const problema = cantidades.map(codigoEnPiezas).find(Boolean);
+  if (problema) throw new ErrorApp(problema);
 }
 
 function limiteDe(valor, porDefecto, maximo) {
@@ -129,6 +135,7 @@ router.post('/inventario/lote', manejar(async (req, res) => {
     if (tipo === 'entrada') {
       const cantidad = Number(r.cantidad);
       if (!Number.isFinite(cantidad) || !(cantidad > 0)) return res.status(400).json({ error: 'Hay una cantidad no válida en la lista' });
+      revisarPiezas(cantidad);
       porProducto.set(id, { cantidad: (porProducto.get(id)?.cantidad || 0) + cantidad });
     } else {
       const contado = Number(r.contado);
@@ -136,6 +143,7 @@ router.post('/inventario/lote', manejar(async (req, res) => {
       if (!Number.isFinite(contado) || contado < 0 || !Number.isFinite(alContar)) {
         return res.status(400).json({ error: 'Hay un conteo no válido en la lista' });
       }
+      revisarPiezas(contado);
       porProducto.set(id, { contado, alContar });
     }
   }
@@ -195,6 +203,7 @@ router.post('/', manejar(async (req, res) => {
   if (!Number.isFinite(minimoInicial) || minimoInicial < 0) {
     return res.status(400).json({ error: 'Mínimo inicial no válido' });
   }
+  revisarPiezas(existenciaInicial, minimoInicial);
 
   const producto = await catalogo.crear(datos);
   bitacora.registrar({
@@ -273,6 +282,7 @@ router.delete('/:id', requiereAdmin, manejar(async (req, res) => {
 // Si solo se manda el mínimo (sin tipo ni cantidad), únicamente se actualiza el mínimo.
 router.post('/:id/inventario', manejar(async (req, res) => {
   const { tipo, cantidad, minimo, nota } = req.body || {};
+  revisarPiezas(cantidad, minimo);
   const productoId = Number(req.params.id);
   const sucursalId = sucursalPermitida(req, req.body?.sucursal_id);
   const producto = await catalogo.porId(productoId);

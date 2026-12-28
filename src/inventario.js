@@ -16,7 +16,7 @@ const db = require('./db');
 const catalogo = require('./catalogo');
 const {
   ErrorApp, modoCentral, centralDisponible, consultar, leer, sb, sinConexion, estadoCentral,
-  horaCentral, horaCentralConocida, ESPERA_TRAS_CAIDA_MS,
+  horaCentral, horaCentralConocida, marcaUnica, mismaFecha, ESPERA_TRAS_CAIDA_MS,
 } = require('./central');
 
 const TIPOS = ['entrada', 'salida', 'venta', 'ajuste'];
@@ -396,21 +396,6 @@ async function enParalelo(lista, limite, fn) {
 // más movió el producto después, lo dice el historial.
 const YA_CONTADO = 'ya estaba en el conteo'; // en el historial, lo que se anota sin mover la existencia
 
-// La hora de la central con 6 decimales: los 3 últimos son al azar (las demás escrituras solo usan 3)
-function marcaUnica() {
-  const azar = String(1 + Math.floor(Math.random() * 999)).padStart(3, '0');
-  return new Date(horaCentral()).toISOString().replace('Z', `${azar}Z`);
-}
-
-// '...:05.1234+00:00' (como contesta la central) y '...:05.123400Z' (como se manda) son la misma fecha
-function mismaFecha(a, b) {
-  const partes = (texto) => {
-    const [, entera, fraccion = '', zona = 'Z'] = String(texto || '').match(/^(.*?:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$/) || [];
-    return entera ? `${Date.parse(entera + zona)}.${fraccion.padEnd(6, '0').slice(0, 6)}` : null;
-  };
-  return partes(a) !== null && partes(a) === partes(b);
-}
-
 // intento: { marca, leido, anterior, final }; fila: cómo está el producto ahora en la central.
 // true: entró; false: no entró; null: todavía no se sabe (con adivinar, lo más probable)
 async function entroElCambio(intento, productoId, sucursalId, fila, adivinar) {
@@ -632,9 +617,12 @@ async function compensar(resultados, usuarioId, { registrar = false } = {}) {
 // db.transaction() junto con lo demás que se guarde (la venta, el apoyo...). Si esa
 // transacción falla, llamar await plan.revertir().
 //   movimientos: [{ producto_id, sucursal_id, tipo: 'entrada'|'salida'|'venta'|'ajuste', cantidad, minimo?, nota?, validar? }]
-//   opciones.permitirSinConexion: solo para ventas y cancelaciones (se encolan si no hay internet)
+//   opciones.permitirSinConexion: solo para lo que ya no se puede deshacer si no hay internet: ventas, cancelaciones
+//     y apoyos que ya cambiaron de estado (se encolan)
 //   opciones.alDia: los movimientos se calcularon con la existencia que muestra esta computadora (un conteo)
-async function preparar(movimientos, { usuarioId = null, permitirSinConexion = false, alDia = false } = {}) {
+//   opciones.momento: pasaron a esa hora y se quedaron sin aplicar: van directo a la cola, que revisa si alguien
+//     contó esos productos después
+async function preparar(movimientos, { usuarioId = null, permitirSinConexion = false, alDia = false, momento = null } = {}) {
   const movs = (movimientos || []).map(normalizarMovimiento);
   const grupos = agrupar(movs);
   if (grupos.length === 0) return { pendiente: false, aplicarLocal: () => [], revertir: async () => {} };
@@ -665,14 +653,14 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
   }
 
   // Antes de un conteo o un ajuste, o de repetir algo que quedó en duda, se sube lo que falte de esos productos
-  if (!permitirSinConexion) {
+  if (!permitirSinConexion && !momento) {
     await subirLoDe(grupos.filter((g) => alDia || g.movs.some((m) => m.fijar !== null) || stmt.enDuda.get(g.producto_id, g.sucursal_id)));
   }
 
   let aplicados = [];
   let sinRed = [];
   let motivoSinRed = null;
-  if (centralDisponible() || !permitirSinConexion) {
+  if (!momento && (centralDisponible() || !permitirSinConexion)) {
     const intentos = await enParalelo(grupos, 8, (g) => casCentral(g));
     const errores = [];
     intentos.forEach((r, i) => {
@@ -727,7 +715,7 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
         stmt.upsertLocal.run(g.producto_id, g.sucursal_id, final, minimo);
         g.movs.forEach((m, i) => {
           registrarMovimientoLocal(m, usuarioId, pasos[i], ' (sin conexión)');
-          encolar({ ...m, usuario_id: usuarioId, estado: 'delta', intento: g.intento && dudaDe(g.intento, g.intento.pasos[i]) });
+          encolar({ ...m, usuario_id: usuarioId, estado: 'delta', momento, intento: g.intento && dudaDe(g.intento, g.intento.pasos[i]) });
         });
         salida.push({ producto_id: g.producto_id, sucursal_id: g.sucursal_id, existencia: final, minimo, pendiente: true });
       }

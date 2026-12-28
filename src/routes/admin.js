@@ -7,8 +7,9 @@
 const express = require('express');
 const db = require('../db');
 const { hashPassword } = require('../passwords');
-const { requiereAdmin } = require('../auth');
+const { requiereAdmin, cerrarSesiones } = require('../auth');
 const bitacora = require('../bitacora');
+const { altaUnica } = require('../altas');
 const { modoCentral, centralDisponible, consultar, leer, sb, manejar, ErrorApp } = require('../central');
 
 const router = express.Router();
@@ -71,12 +72,26 @@ router.get('/sucursales', manejar(async (req, res) => {
 router.post('/sucursales', requiereAdmin, manejar(async (req, res) => {
   const datos = validarSucursal(req.body);
   if (datos.error) return res.status(400).json({ error: datos.error });
+  const nombre = datos.nombre.toLowerCase();
+  const revisarNombre = (activas) => {
+    if (activas.some((s) => s.nombre.trim().toLowerCase() === nombre)) throw new ErrorApp(`Ya hay una sucursal que se llama "${datos.nombre}"`);
+  };
   let id;
   if (modoCentral()) {
-    const { data } = await consultar(sb().from('sucursales').insert({ ...datos, es_central: false, activa: true }).select().single());
-    guardarSucursalLocal(data);
-    id = data.id;
+    const { fila, repetida } = await altaUnica({
+      tabla: 'sucursales',
+      clave: nombre,
+      sirve: (s) => s.activa !== false,
+      revisar: async () => revisarNombre((await consultar(sb().from('sucursales').select('nombre').eq('activa', true))).data || []),
+      insertar: async (marca) => (await consultar(
+        sb().from('sucursales').insert({ ...datos, es_central: false, activa: true, created_at: marca }).select().single()
+      )).data,
+    });
+    if (repetida) await consultar(sb().from('sucursales').update(datos).eq('id', fila.id)); // por si se corrigió algo
+    guardarSucursalLocal({ ...fila, ...datos });
+    id = fila.id;
   } else {
+    revisarNombre(sucursalesLocales());
     id = db.prepare('INSERT INTO sucursales (nombre, direccion, telefono, es_central, activa) VALUES (?, ?, ?, 0, 1)')
       .run(datos.nombre, datos.direccion, datos.telefono).lastInsertRowid;
   }
@@ -124,7 +139,7 @@ router.delete('/sucursales/:id', requiereAdmin, manejar(async (req, res) => {
   }
   db.transaction(() => {
     db.prepare('UPDATE sucursales SET activa = 0 WHERE id = ?').run(sucursalId);
-    db.prepare('DELETE FROM sesiones WHERE usuario_id IN (SELECT id FROM usuarios WHERE sucursal_id = ?)').run(sucursalId);
+    for (const { id } of db.prepare('SELECT id FROM usuarios WHERE sucursal_id = ?').all(sucursalId)) cerrarSesiones(id);
     db.prepare('UPDATE usuarios SET activo = 0 WHERE sucursal_id = ?').run(sucursalId);
   })();
   bitacora.registrar({
@@ -230,12 +245,22 @@ router.post('/usuarios', requiereAdmin, manejar(async (req, res) => {
   let id;
   try {
     if (modoCentral()) {
-      const { data } = await guardarEnCentral((fila) => sb().from('usuarios_central').insert(fila).select().single(), {
+      const nuevo = {
         nombre: datos.nombre, usuario: datos.usuario, password_hash: passwordHash,
         rol: datos.rol, sucursal_id: datos.sucursal_id, activo: true, jefe: Boolean(datos.jefe),
+      };
+      const { fila, repetida } = await altaUnica({
+        tabla: 'usuarios_central',
+        clave: datos.usuario,
+        sirve: (u) => u.activo !== false,
+        insertar: async (marca) => (await guardarEnCentral(
+          (cuenta) => sb().from('usuarios_central').insert({ ...cuenta, created_at: marca }).select().single(), nuevo
+        )).data,
       });
-      guardarUsuarioLocal(data);
-      id = data.id;
+      // Por si se corrigió algo antes de guardarlo otra vez (la contraseña, por ejemplo)
+      if (repetida) await guardarEnCentral((cuenta) => sb().from('usuarios_central').update(cuenta).eq('id', fila.id), nuevo);
+      guardarUsuarioLocal({ ...fila, ...nuevo });
+      id = fila.id;
     } else {
       const existente = db.prepare('SELECT id, activo FROM usuarios WHERE usuario = ?').get(datos.usuario);
       if (existente && existente.activo) throw new ErrorApp('Ese nombre de usuario ya existe');
@@ -291,11 +316,10 @@ router.put('/usuarios/:id', requiereAdmin, manejar(async (req, res) => {
     if (errorUsuarioDuplicado(error)) return res.status(400).json({ error: 'Ese nombre de usuario ya existe' });
     throw error;
   }
-  // Si cambió la contraseña o el rol, sus sesiones abiertas deben volver a entrar
+  // Si cambió la contraseña, el rol o la sucursal, sus sesiones abiertas deben volver a entrar (las de las demás
+  // computadoras las cierra src/auth.js)
   const cambioRol = previo.rol !== datos.rol || esJefe(previo) !== Boolean(datos.jefe);
-  if (datos.password || cambioRol) {
-    db.prepare('DELETE FROM sesiones WHERE usuario_id = ? AND token <> ?').run(id, req.sesionToken);
-  }
+  if (datos.password || cambioRol || Number(previo.sucursal_id) !== datos.sucursal_id) cerrarSesiones(id, { menos: req.sesionToken });
   const partes = [];
   if (previo.nombre !== datos.nombre) partes.push(`nombre "${previo.nombre}" → "${datos.nombre}"`);
   if (previo.usuario !== datos.usuario) partes.push(`usuario ${previo.usuario} → ${datos.usuario}`);
@@ -325,7 +349,7 @@ router.delete('/usuarios/:id', requiereAdmin, manejar(async (req, res) => {
     await consultar(sb().from('usuarios_central').update({ activo: false, updated_at: new Date().toISOString() }).eq('id', id));
   }
   db.transaction(() => {
-    db.prepare('DELETE FROM sesiones WHERE usuario_id = ?').run(id);
+    cerrarSesiones(id);
     db.prepare('UPDATE usuarios SET activo = 0 WHERE id = ?').run(id);
   })();
   if (previo) {

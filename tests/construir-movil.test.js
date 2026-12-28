@@ -68,11 +68,16 @@ test('armado de la app del celular y de la función de Supabase', async (t) => {
 
     // "Deno" de mentira: variables de entorno de la función y Deno.serve que guarda el manejador
     let manejador = null;
+    const enEspera = [];
+    globalThis.EdgeRuntime = { waitUntil: (trabajo) => enEspera.push(trabajo) };
     globalThis.Deno = {
       env: { get: (clave) => ({ SUPABASE_URL: central.url, FARMACIA_SECRET_KEY: central.key })[clave] },
       serve: (fn) => { manejador = fn; },
     };
-    t.after(() => { delete globalThis.Deno; });
+    t.after(() => {
+      delete globalThis.Deno;
+      delete globalThis.EdgeRuntime;
+    });
     const supabaseJs = pathToFileURL(require.resolve('@supabase/supabase-js')).href;
     const archivo = path.join(dir, 'funcion-node.mjs');
     fs.writeFileSync(archivo, codigo.replace(/'npm:@supabase\/supabase-js@[^']+'/, `'${supabaseJs}'`));
@@ -88,5 +93,16 @@ test('armado de la app del celular y de la función de Supabase', async (t) => {
     const { token } = await vinculo.json();
     const yo = await manejador(new Request('https://x.supabase.co/movil/api/auth/yo', { headers: { Authorization: `Bearer ${token}` } }));
     assert.equal((await yo.json()).usuario, 'admin');
+
+    // Lo que manda el celular con su clave se guarda una vez, y Supabase espera a que termine
+    const alta = async () => (await manejador(new Request('https://x.supabase.co/movil/api/productos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ descripcion: 'Suero oral', precio_venta: 20, operacion: 'clave-de-prueba-0001' }),
+    }))).json();
+    const { id } = await alta();
+    assert.ok(enEspera.length);
+    assert.deepEqual(await alta(), { ok: true, id, aviso: null, repetida: true });
+    assert.deepEqual(central.db.prepare('SELECT id, descripcion FROM productos').all(), [{ id, descripcion: 'Suero oral' }]);
   });
 });

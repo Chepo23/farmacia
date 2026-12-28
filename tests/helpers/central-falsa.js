@@ -10,8 +10,8 @@
  *   central.db             -> better-sqlite3 para revisar o sembrar datos
  *   central.simularCaida(true|false)  -> sin conexión / con conexión
  *   central.simularColgada(true|false) -> módem prendido pero sin internet: no contesta, ni para decir que no
- *   central.simularFalla({ status, cuerpo, tipo } | null, (metodo, ruta) => true) -> contesta ese error (mantenimiento, límite
- *                             del plan...) a todo, o solo a lo que diga la segunda función
+ *   central.simularFalla({ status, cuerpo, tipo } | null, (metodo, ruta, cuerpo) => true) -> contesta ese error (mantenimiento,
+ *                             límite del plan...) a todo, o solo a lo que diga la segunda función
  *   central.perderRespuesta((metodo, ruta, cuerpo) => true | null) -> hace lo que se le pide, pero la respuesta no llega
  *   const puerta = await central.otraPuerta() -> { url, simularCaida(true|false) }: para dejar sin internet a una sola
  *                             computadora mientras las demás y los celulares siguen entrando
@@ -591,7 +591,7 @@ function iniciarCentralFalsa({ dbPath = null, rpc = {} } = {}) {
     req.setEncoding('utf8');
     req.on('data', (d) => { cuerpo += d; });
     req.on('end', () => {
-      if (falla && (!fallaEn || fallaEn(req.method, decodeURIComponent(req.url)))) {
+      if (falla && (!fallaEn || fallaEn(req.method, decodeURIComponent(req.url), cuerpo))) {
         res.writeHead(falla.status, { 'Content-Type': falla.tipo || 'application/json; charset=utf-8' });
         res.end(typeof falla.cuerpo === 'string' ? falla.cuerpo : JSON.stringify(falla.cuerpo || {}));
         return;

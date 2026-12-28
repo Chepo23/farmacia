@@ -74,6 +74,8 @@ Usuario inicial: **admin** / contraseña: **admin**
   - La farmacia que recibe lo **revisa pieza por pieza con el celular**: solo lo confirmado entra a su
     inventario y los faltantes quedan registrados (con alerta para el jefe).
   - La que recibe puede cancelar un envío (regresa a la que lo mandó); quien lo armó puede descartar su borrador.
+  - Si el internet se corta justo al enviar, recibir o cancelar, se termina solo cuando vuelve: la mercancía se mueve
+    una sola vez y no hay que capturarla de nuevo.
 - **Administración** (administrador de la central) — usuarios, sucursales, departamentos,
   **datos del ticket** (nombre, lema, RFC, mensajes, ancho del papel), **sincronización** con la central,
   **respaldos de esta computadora** (diarios, manuales y descarga), la **copia diaria de la central**
@@ -121,7 +123,10 @@ La estructura de la central está en `supabase/schema.sql` (ver `supabase/setup-
 - `src/db.js` — esquema SQLite y migraciones (archivo `farmacia.db`, se crea solo).
   Con la variable `FARMACIA_DB` se puede abrir otra base, por ejemplo una copia para pruebas.
 - `src/inventario.js`, `src/catalogo.js` — existencias y catálogo (central o local).
-- `src/traspasos.js` — apoyos y pedidos (central o local).
+- `src/traspasos.js`, `src/estado-apoyo.js` — apoyos y pedidos (central o local), y terminar los que se quedaron a medias
+  por un corte de internet.
+- `src/altas.js`, `src/operaciones.js` — que nada se guarde dos veces si la respuesta se pierde: lo nuevo en la central, y
+  lo que mandan los celulares.
 - `src/subir-ventas.js` — sube ventas, cortes, clientes y abonos de esta computadora a la central.
 - `src/respaldos.js`, `src/copia-central.js` — respaldo diario de esta computadora y copia diaria de la
   central (`scripts/restaurar-central.js` la compara con la central y la repone).

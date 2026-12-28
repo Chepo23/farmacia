@@ -9,6 +9,8 @@
 const db = require('./db');
 const catalogo = require('./catalogo');
 const { ErrorApp, modoCentral, centralDisponible, consultar, sb } = require('./central');
+const { altaUnica } = require('./altas');
+const { codigoEnPiezas } = require('../supabase/functions/movil/supervision.mjs');
 
 const DIAS_VIGENCIA = 7;
 const MAX_RENGLONES = 200;
@@ -233,6 +235,7 @@ function normalizarRenglones(renglones) {
     if (!(id > 0)) throw new ErrorApp('Producto no válido en la cotización');
     const cantidad = Number(r.cantidad);
     if (!Number.isFinite(cantidad) || !(cantidad > 0)) throw new ErrorApp('Hay una cantidad no válida en la cotización');
+    if (codigoEnPiezas(cantidad)) throw new ErrorApp(codigoEnPiezas(cantidad));
     let precio = null;
     if (r.precio_unitario !== undefined && r.precio_unitario !== null && r.precio_unitario !== '') {
       precio = Number(r.precio_unitario);
@@ -308,11 +311,28 @@ async function crear(usuario, cuerpo = {}) {
     return cargar(id, usuario);
   }
 
+  const { creado: _creado, vigente_hasta: _vigente, ...contenido } = base;
+  const { fila } = await altaUnica({
+    tabla: 'cotizaciones',
+    campo: 'creado',
+    clave: JSON.stringify([contenido, detalle]),
+    insertar: (marca) => guardarEnLaCentral({ ...base, creado: marca }, detalle),
+    sirve: (c) => c.estado === 'enviada',
+    aMedias: (c) => c.estado === 'cancelada' && !c.cancelada_por,
+  });
+  return cargar(fila.id, usuario);
+}
+
+// Entra como cancelada y se pone por cobrar hasta que ya tiene sus productos: si se corta el internet a la mitad, la
+// caja nunca ve una cotización vacía
+async function guardarEnLaCentral(base, detalle) {
   // En la central el folio es único: si dos celulares cotizan al mismo tiempo, se toma el siguiente
   let fila = null;
   for (let intento = 0; intento < 6 && !fila; intento += 1) {
     try {
-      const { data } = await consultar(sb().from('cotizaciones').insert({ ...base, folio: (await siguienteFolio()) + intento }).select('*'));
+      const { data } = await consultar(
+        sb().from('cotizaciones').insert({ ...base, estado: 'cancelada', folio: (await siguienteFolio()) + intento }).select('*')
+      );
       fila = data[0];
     } catch (error) {
       if (error.codigo !== '23505' || intento === 5) throw error;
@@ -320,11 +340,13 @@ async function crear(usuario, cuerpo = {}) {
   }
   try {
     await consultar(sb().from('cotizacion_detalle').insert(detalle.map((d) => ({ ...d, cotizacion_id: Number(fila.id) }))));
+    await cambiarEstado(fila.id, { estado: base.estado }, 'cancelada');
   } catch (error) {
-    await consultar(sb().from('cotizaciones').delete().eq('id', Number(fila.id))).catch(() => {});
+    // Sin conexión lo quita altaUnica cuando vuelva
+    if (!error.sinConexion) await consultar(sb().from('cotizaciones').delete().eq('id', Number(fila.id))).catch(() => {});
     throw error;
   }
-  return cargar(fila.id, usuario);
+  return fila;
 }
 
 // Cambia el estado solo si sigue en el esperado (y, con marca, si es ese apartado); devuelve true si lo cambió

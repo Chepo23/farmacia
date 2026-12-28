@@ -132,7 +132,9 @@ conexión reinicia el sistema, así que termina primero la venta.
 > sigue cobrando; el inventario no se descuenta dos veces cuando vuelve la conexión; avisa si **se olvidó el
 > corte**; la búsqueda encuentra sin acentos y con las palabras en cualquier orden; los **dólares** se cuentan en
 > el corte. Nuevo: **Devolver productos**, vender lo que el sistema marca en cero si se tiene en la mano, corregir
-> la apertura de la caja y cancelar un abono equivocado. El **crédito** lo autoriza solo un administrador. Todo
+> la apertura de la caja y cancelar un abono equivocado. El **crédito** lo autoriza solo un administrador. Si el
+> **internet se corta** justo al guardar, ni el celular ni los apoyos se duplican o se quedan a medias; las piezas de un
+> **apoyo** escaneadas una por una se suman; una **cuenta dada de baja** deja de entrar en todas las farmacias. Todo
 > está explicado aquí abajo. **Antes de instalarla, haz el corte en cada farmacia.** No necesita cambios en la base
 > central; sí hay que publicar otra vez la función del celular y subir la app (ver [celular.md](celular.md)).
 

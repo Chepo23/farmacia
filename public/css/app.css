@@ -1122,6 +1122,8 @@ button.sup-chip:hover { border-color: var(--sage); }
 .estado-sync.alerta { background: #fff3cd; border-color: #e0c460; color: var(--warning); }
 .estado-sync.error { background: var(--terracotta-tint); border-color: rgba(193, 87, 59, 0.4); color: var(--danger); }
 .franja-aviso.info { background: #EAF4F9; border-color: rgba(11, 101, 132, 0.25); color: var(--sage-dark); }
+/* Mientras se suma otro periodo, los números de abajo todavía son los de antes */
+.franja-aviso.calculando + .tarjetas-resumen, .franja-aviso.calculando + .tarjetas-resumen + .zona-reportes { opacity: 0.4; }
 
 /* ---------- Corte de caja ---------- */
 .columna-corte { display: flex; flex-direction: column; gap: 18px; min-width: 0; }

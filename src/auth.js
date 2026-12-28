@@ -8,6 +8,7 @@ const router = express.Router();
 
 // La sesión vence tras 12 horas sin usarse; mientras se use, se renueva sola
 const DURACION_SESION_HORAS = 12;
+const VIGENTE = `COALESCE(ultimo_uso, creada) >= datetime('now', 'localtime', '-${DURACION_SESION_HORAS} hours')`;
 const MAX_INTENTOS = 5;
 const BLOQUEO_MS = 5 * 60 * 1000;
 const intentosFallidos = new Map(); // usuario -> { n, hasta }
@@ -35,15 +36,18 @@ function usuarioDeSesion(req) {
        JOIN usuarios u ON u.id = se.usuario_id
        JOIN sucursales s ON s.id = u.sucursal_id
        WHERE se.token = ? AND u.activo = 1
-         AND COALESCE(se.ultimo_uso, se.creada) >= datetime('now', 'localtime', '-${DURACION_SESION_HORAS} hours')`
+         AND ${VIGENTE}`
     )
     .get(token);
 }
 
 function requiereSesion(req, res, next) {
   const usuario = usuarioDeSesion(req);
-  if (!usuario) return res.status(401).json({ error: 'Sesión no válida' });
   const token = leerToken(req);
+  if (!usuario) {
+    return res.status(401).json(cerradas.has(token)
+      ? { error: 'Tu cuenta cambió o se dio de baja', codigo: 'CUENTA_CAMBIO' } : { error: 'Sesión no válida' });
+  }
   // Renovar la sesión (como mucho una vez cada 5 minutos)
   const minutos = (Date.now() - new Date(usuario.ultimo_uso.replace(' ', 'T')).getTime()) / 60000;
   if (!(minutos < 5)) {
@@ -91,6 +95,59 @@ async function guardarUsuarioLocal(usuario) {
     ).run(usuario.id, usuario.nombre, usuario.usuario, usuario.password_hash, usuario.rol === 'admin' ? 'admin' : 'cajero',
       usuario.sucursal_id, usuario.activo === false ? 0 : 1, usuario.jefe === true || usuario.jefe === 1 ? 1 : 0);
   })();
+}
+
+// ---------- Cuentas que cambian en la central ----------
+// Lo que se le cambia a una cuenta (baja, contraseña, permisos, sucursal) tiene que llegar a las computadoras donde
+// esa persona ya tenía la sesión abierta, o la copia de su contraseña para entrar sin internet. Las que tienen la
+// sesión abierta se revisan cada minuto; todas las demás, cada diez.
+const REVISAR_CADA_MS = Number(process.env.FARMACIA_CUENTAS_MS) || 60000;
+const cerradas = new Map(); // sesión que se cerró por eso -> cuándo (para decirle por qué)
+let revisadasTodas = 0;
+
+function cerrarSesiones(usuarioId, { menos = '' } = {}) {
+  const abiertas = db.prepare('SELECT token FROM sesiones WHERE usuario_id = ? AND token <> ?').all(usuarioId, menos);
+  for (const { token } of abiertas) cerradas.set(token, Date.now());
+  db.prepare('DELETE FROM sesiones WHERE usuario_id = ? AND token <> ?').run(usuarioId, menos);
+}
+
+async function revisarCuentas({ todas = false } = {}) {
+  if (!modoCentral() || !centralDisponible()) return;
+  const ids = db.prepare(
+    `SELECT id FROM usuarios WHERE activo = 1 ${todas ? '' : `AND id IN (SELECT usuario_id FROM sesiones WHERE ${VIGENTE})`}`
+  ).all().map((u) => u.id);
+  if (ids.length) {
+    const { data } = await consultar(sb().from('usuarios_central').select('*').in('id', ids));
+    if (!data || !data.length) return; // ni una sola: anda mal la consulta, no las cuentas
+    for (const id of ids) {
+      const local = db.prepare('SELECT * FROM usuarios WHERE id = ? AND activo = 1').get(id);
+      if (!local) continue;
+      const central = data.find((u) => Number(u.id) === id);
+      if (!central || central.activo === false) {
+        db.prepare('UPDATE usuarios SET activo = 0 WHERE id = ?').run(id);
+        cerrarSesiones(id);
+        continue;
+      }
+      const vuelveAEntrar = central.password_hash !== local.password_hash || Number(central.sucursal_id) !== local.sucursal_id
+        || (central.rol === 'admin') !== (local.rol === 'admin') || Boolean(central.jefe) !== Boolean(local.jefe);
+      if (!vuelveAEntrar && central.nombre === local.nombre && central.usuario === local.usuario) continue;
+      await guardarUsuarioLocal(central);
+      if (vuelveAEntrar) cerrarSesiones(id);
+    }
+  }
+  if (todas) revisadasTodas = Date.now();
+}
+
+function iniciar() {
+  if (!modoCentral()) return;
+  const revisar = () => {
+    for (const [token, cuando] of cerradas) if (Date.now() - cuando > 86400000) cerradas.delete(token);
+    revisarCuentas({ todas: Date.now() - revisadasTodas > 10 * REVISAR_CADA_MS }).catch((error) => {
+      if (!error.sinConexion) console.error('No se pudieron revisar las cuentas en la central:', error.message);
+    });
+  };
+  revisar();
+  setInterval(revisar, REVISAR_CADA_MS).unref();
 }
 
 function verificarPasswordCompatible(password, almacenada) {
@@ -187,4 +244,4 @@ router.get('/yo', requiereSesion, (req, res) => {
   res.json({ ...req.usuario, modo: modoCentral() ? 'central' : 'local' });
 });
 
-module.exports = { router, requiereSesion, requiereAdmin };
+module.exports = { router, requiereSesion, requiereAdmin, cerrarSesiones, iniciar };

@@ -34,6 +34,9 @@ Para proteger al jefe, **solo otro jefe** puede crear, cambiar o dar de baja una
 (nadie más le puede cambiar la contraseña). El primer jefe lo crea el administrador de la central.
 Recomendación: cambia la contraseña de la cuenta `admin` y no la uses para el día a día.
 
+**Cambios a una cuenta** (de cualquiera): al dar de baja a alguien, o cambiarle la contraseña, el rol o la sucursal, su
+sesión se cierra sola en todas las farmacias en alrededor de un minuto. En una farmacia sin internet, en cuanto vuelve.
+
 Para usar el celular, vincula el celular del jefe con su propia cuenta (botón **Celular** de la
 computadora → elige su nombre → **Generar código para vincular**).
 
@@ -235,6 +238,9 @@ faltan por subir.
   (muestra qué haría) y luego lo mismo con `--aplicar`. Carga solo los productos con movimientos de
   inventario en el último año, con existencia en 0 en todas las sucursales, y guarda antes un respaldo
   de la central en `respaldos\`.
+- Para no guardar dos veces lo que manda un celular con mala señal, cada operación deja un renglón de tipo
+  `operacion_celular` en la tabla `bitacora` de la central, con fecha de 1970. No sale en el registro de cambios y se
+  borra solo a la semana.
 - El registro de cambios se guarda primero en cada computadora (aunque no haya internet) y se sube
   solo a la central. Empieza a contar desde que se instala esta versión.
 - El "día" (inventario del día, ventas de hoy, filtros por fecha) es el de la hora de las farmacias. Cada

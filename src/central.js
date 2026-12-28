@@ -12,6 +12,8 @@ const ESPERA_TRAS_CAIDA_MS = Number(process.env.CENTRAL_ESPERA_CAIDA_MS) || 2000
 // Con el módem prendido pero sin internet nadie contesta, ni para decir que no. Lo que se consulta con el cliente
 // enfrente (escanear, buscar, cobrar, entrar) no espera más que esto antes de usar la copia local.
 const ESPERA_LECTURA_MS = Number(process.env.CENTRAL_ESPERA_LECTURA_MS) || 3000;
+// Si el internet se cortó justo al guardar algo que no se debe repetir, cuánto se insiste para saber si quedó
+const ESPERA_ACLARAR_MS = Number(process.env.CENTRAL_ESPERA_ACLARAR_MS) || 6000;
 
 class ErrorApp extends Error {
   constructor(mensaje, { status = 400, codigo = '', sinConexion = false, datos = null } = {}) {
@@ -167,9 +169,52 @@ function sb() {
   return supabaseAdmin;
 }
 
+const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
+
+// Después de un corte se vuelve a preguntar unos segundos, por si solo fue un parpadeo. Regresa lo que diga
+// pregunta(), o undefined si la central no contestó en ese tiempo.
+async function insistir(pregunta) {
+  const limite = Date.now() + ESPERA_ACLARAR_MS;
+  for (let espera = 300; ; espera = Math.min(espera * 2, 1500)) {
+    await esperar(espera);
+    try {
+      return await pregunta();
+    } catch (error) {
+      if (!error.sinConexion) throw error;
+      if (Date.now() + espera > limite) return undefined;
+    }
+  }
+}
+
+// Dos operaciones con la misma clave nunca corren a la vez: la segunda espera a que termine la primera
+const enTurno = new Map();
+function unoPorUno(clave, operacion) {
+  const turno = (enTurno.get(clave) || Promise.resolve()).then(() => operacion(), () => operacion());
+  enTurno.set(clave, turno);
+  const salir = () => { if (enTurno.get(clave) === turno) enTurno.delete(clave); };
+  turno.then(salir, salir);
+  return turno;
+}
+
 // Qué hora es en la central (en milisegundos). Si no ha contestado desde que se abrió el programa, la de aquí.
 const horaCentral = () => Date.now() + (reloj.diferencia || 0);
 const horaCentralConocida = () => reloj.diferencia !== null;
+
+// La hora de la central con 6 decimales: los 3 últimos son al azar (las demás escrituras solo usan 3). Lo que se
+// guarda con ella se puede buscar después, para saber si entró.
+function marcaUnica() {
+  const azar = String(1 + Math.floor(Math.random() * 999)).padStart(3, '0');
+  return new Date(horaCentral()).toISOString().replace('Z', `${azar}Z`);
+}
+
+// '...:05.1234+00:00' (como contesta la central) y '...:05.123400Z' (como se manda) son la misma fecha
+function mismaFecha(a, b) {
+  const partes = (texto) => {
+    const [, entera, fraccion = '', zona = 'Z'] = String(texto || '').match(/^(.*?:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$/) || [];
+    return entera ? `${Date.parse(entera + zona)}.${fraccion.padEnd(6, '0').slice(0, 6)}` : null;
+  };
+  return partes(a) !== null && partes(a) === partes(b);
+}
 
 // disponible: si la última respuesta de la central llegó bien (null sin Supabase)
 function estadoCentral() {
@@ -217,8 +262,12 @@ module.exports = {
   leer,
   sinConexion,
   sb,
+  insistir,
+  unoPorUno,
   horaCentral,
   horaCentralConocida,
+  marcaUnica,
+  mismaFecha,
   estadoCentral,
   responderError,
   manejar,

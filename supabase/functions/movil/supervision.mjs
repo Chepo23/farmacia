@@ -13,6 +13,9 @@ export const ZONA_HORARIA = 'America/Mexico_City';
 // El turno de la tarde del inventario empieza a esta hora si el jefe no pone otra
 export const HORA_TARDE = '14:00';
 export const DIAS_SIN_MOVIMIENTO = 60;
+// Más piezas que estas de un producto, escritas de una vez, son un código de barras escaneado en la cantidad
+const PIEZAS_MAXIMAS = 100000;
+export const codigoEnPiezas = (n) => (Number(n) > PIEZAS_MAXIMAS ? `${n} parece un código de barras, no una cantidad de piezas` : '');
 
 const EPS = 0.005;
 const DIA_MS = 86400000;
@@ -207,13 +210,15 @@ export function crearSupervision({
     return sumarDias(valor, 0) === valor ? valor : null;
   }
 
-  // Rango de días pedido (por defecto los últimos `dias`), a lo mucho 3 meses
+  // Rango de días pedido (por defecto los últimos `dias`). No tiene máximo: recortarlo daría totales de menos
+  // sin que nadie lo note; quien lo usa lee por páginas o por tramos. Antes del 2000 no hay nada que buscar
+  // (el calendario manda el año a medio escribir, como 0202).
   function rangoDias(desdeTexto, hastaTexto, { dias = 1 } = {}) {
     const hoy = diaDe();
     let hasta = diaValido(hastaTexto) || hoy;
     let desde = diaValido(desdeTexto) || sumarDias(hasta, 1 - dias);
     if (desde > hasta) [desde, hasta] = [hasta, desde];
-    if (sumarDias(desde, 92) < hasta) desde = sumarDias(hasta, -92);
+    if (desde < '2000-01-01') desde = '2000-01-01';
     return { desde, hasta, inicio: inicioDelDia(desde), fin: inicioDelDia(sumarDias(hasta, 1)) };
   }
 
@@ -997,6 +1002,7 @@ export function crearSupervision({
     if (contado === '' || contado === null || contado === undefined || !Number.isFinite(valor) || valor < 0) {
       throw new ErrorApp('Escribe cuántas piezas contaste');
     }
+    if (codigoEnPiezas(contado)) throw new ErrorApp(codigoEnPiezas(contado));
     const c = await conteoEditable(usuario, conteoId);
     const r = await renglonDe(c, renglon_id);
     const primera = r.contado == null;
@@ -1620,6 +1626,7 @@ export function crearSupervision({
   return {
     diaDe,
     inicioDelDia,
+    sumarDias,
     rangoDias,
     filaCambio,
     insertarCambios,

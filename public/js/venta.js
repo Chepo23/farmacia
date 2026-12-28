@@ -1172,6 +1172,7 @@ window.addEventListener('keydown', (e) => {
 function atenderEscaneo(leido, destino) {
   const ventana = !dialogoAbierto() && hayModalAbierto() ? document.getElementById('contenido-modal') : null;
   if (ventana && ventana.alEscanear) return ventana.alEscanear(leido);
+  if (!hayModalAbierto() && escaneoEnTraspaso(leido, destino)) return true;
   if (destino instanceof HTMLInputElement && destino.type === 'number' && !esCantidad(destino)) {
     destino.value = destino === leido.campo ? leido.valor : destino.defaultValue;
     destino.dispatchEvent(new Event('input', { bubbles: true })); // lo que se calcula con ese campo

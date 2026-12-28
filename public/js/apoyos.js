@@ -403,8 +403,9 @@ function pintarApoyo(apoyo) {
              <div class="ayuda-teclas">
                <span><b>Enter</b> Agrega el producto</span>
                <span><b>F3</b> Buscar por nombre</span>
-               <span>Si vuelves a escanear el mismo producto, se suma la cantidad</span>
-             </div>`
+               <span>Escanea pieza por pieza (cada una suma), o escanea una vez y escribe cuántas</span>
+             </div>
+             ${FRANJA_NO_AGREGADOS}`
           : ''}
         <div class="contenedor-tabla">
           <table class="tabla tabla-apoyo">
@@ -428,6 +429,7 @@ function pintarApoyo(apoyo) {
 
   const codigo = document.getElementById('apoyo-codigo');
   if (codigo) codigo.focus();
+  pintarNoAgregados();
   vigilarApoyo(apoyo);
 }
 
@@ -461,42 +463,223 @@ function vigilarApoyo(apoyo) {
 function refrescarApoyo(apoyo, renglonNuevo = null) {
   Apoyos.actual = apoyo;
   const editable = apoyo.estado === 'borrador' && apoyo.origen_id === App.usuario.sucursal_id;
-  document.getElementById('apoyo-cuerpo').innerHTML = filasApoyo(apoyo, editable);
+  // Si se está escribiendo la nota justo cuando entra lo escaneado, no se borra
+  const nota = document.getElementById('apoyo-nota');
+  const escribiendo = nota && nota === document.activeElement ? { valor: nota.value, cursor: nota.selectionStart } : null;
+  repintarRenglones('apoyo-cuerpo', filasApoyo(apoyo, editable), renglonNuevo);
   document.getElementById('apoyo-panel').innerHTML = panelApoyo(apoyo, editable);
-  if (renglonNuevo) {
-    const fila = document.querySelector(`#apoyo-cuerpo tr[data-renglon="${renglonNuevo}"]`);
-    if (fila) {
-      fila.classList.add('recien-agregado');
-      const entrada = fila.querySelector('input.cantidad');
-      if (entrada) { entrada.focus(); entrada.select(); }
-    }
+  const notaNueva = escribiendo && document.getElementById('apoyo-nota');
+  if (notaNueva) {
+    notaNueva.value = escribiendo.valor;
+    notaNueva.focus();
+    notaNueva.setSelectionRange(escribiendo.cursor, escribiendo.cursor);
   }
 }
 
-async function agregarAlApoyo(codigo, cantidad = 1) {
-  try {
-    const apoyo = await api(`/api/apoyos/${Apoyos.actual.id}/renglones`, {
-      method: 'POST',
-      body: { codigo_barras: codigo, cantidad },
-    });
-    const renglon = apoyo.renglones.find((r) => (r.codigo_barras || '') === codigo.trim());
-    refrescarApoyo(apoyo, renglon ? renglon.id : null);
-    if (renglon) aviso(`${renglon.descripcion} — escribe la cantidad y presiona Enter`);
-  } catch (err) {
-    if (/Producto no encontrado/i.test(err.message)) return ofrecerAltaProducto(codigo);
-    aviso(err.message, 'error');
+// ============================================================
+//  Captura con el lector (en el apoyo que se arma y en el pedido que se hace)
+// ============================================================
+// Cada código que se escanea suma una pieza a su renglón. Los cambios van uno por uno y en orden: el servidor suma
+// sobre lo que ya hay, y con dos a la vez se perdería una pieza. Mientras uno va en camino, los códigos repetidos
+// se juntan en el siguiente (diez piezas seguidas no son diez vueltas a la central).
+const Captura = {
+  cola: [], // { documento, codigo o producto_id, cantidad }, { documento, renglon, cantidad } o { documento, quitar }
+  trabajo: null, // mientras haya algo por guardar, la promesa de que ya se guardó todo
+  noAgregados: [], // lo que no se pudo agregar y todavía no se ve: { documento, nombre, cantidad, motivo }
+  fallos: 0,
+};
+
+const FRANJA_NO_AGREGADOS = `<div id="captura-no-agregados" class="franja-aviso" hidden>
+  <span></span><button type="button" class="boton" data-accion="captura-vista">Entendido</button></div>`;
+
+const entradaCaptura = () => document.getElementById('apoyo-codigo') || document.getElementById('pedido-codigo');
+const seccionApoyosVisible = () => document.getElementById('seccion-apoyos').classList.contains('activa');
+
+function documentoAbierto() {
+  if (Apoyos.actual) return `/api/apoyos/${Apoyos.actual.id}`;
+  return Apoyos.pedidoActual ? `/api/pedidos/${Apoyos.pedidoActual.id}` : null;
+}
+
+function refrescarDocumento(documento, renglonNuevo = null) {
+  if (Apoyos.actual) refrescarApoyo(documento, renglonNuevo);
+  else refrescarPedido(documento, renglonNuevo);
+}
+
+const capturarCodigo = (codigo) => guardarEnOrden({ codigo: codigo.trim(), cantidad: 1 });
+
+function guardarEnOrden(cambio) {
+  const c = { documento: documentoAbierto(), ...cambio };
+  const ultimo = Captura.cola[Captura.cola.length - 1];
+  if (c.codigo && ultimo && ultimo.codigo === c.codigo && ultimo.documento === c.documento) ultimo.cantidad += c.cantidad;
+  else Captura.cola.push(c);
+  if (!Captura.trabajo) Captura.trabajo = guardarCola();
+  return Captura.trabajo;
+}
+
+async function guardarCola() {
+  while (Captura.cola.length) {
+    const c = Captura.cola.shift();
+    const { documento, error } = await enviarCambio(c).then((d) => ({ documento: d }), (e) => ({ error: e }));
+    try {
+      if (error) await noSeGuardo(c, error);
+      else if (c.documento === documentoAbierto()) mostrarCambio(c, documento);
+    } catch (e) {
+      console.error(e); // un problema al pintar no deja detenido lo que falta por guardar
+    }
   }
+  Captura.trabajo = null;
+}
+
+function enviarCambio(c) {
+  if (c.quitar) return api(`${c.documento}/renglones/${c.quitar}`, { method: 'DELETE' });
+  if (c.renglon) return api(`${c.documento}/renglones/${c.renglon}`, { method: 'PUT', body: { cantidad: c.cantidad } });
+  const producto = c.codigo ? { codigo_barras: c.codigo } : { producto_id: c.producto_id };
+  return api(`${c.documento}/renglones`, { method: 'POST', body: { ...producto, cantidad: c.cantidad } });
+}
+
+function mostrarCambio(c, documento) {
+  const nuevo = c.codigo || c.producto_id ? documento.renglones.find((r) => r.producto_id === documento.agregado) : null;
+  refrescarDocumento(documento, nuevo ? nuevo.id : null);
+  if (!nuevo) return;
+  aviso(nuevo.cantidad === c.cantidad
+    ? `${nuevo.descripcion}: escanea la siguiente pieza, o escribe cuántas son y presiona Enter`
+    : `${nuevo.descripcion}: van ${nuevo.cantidad}`);
+}
+
+async function noSeGuardo(c, error) {
+  Captura.fallos += 1;
+  const abierto = () => c.documento === documentoAbierto();
+  if (c.codigo && /Producto no encontrado/i.test(error.message) && abierto() && !hayModalAbierto()) return ofrecerAltaProducto(c);
+  // Sin conexión, lo que sigue formado tampoco va a entrar: se dice todo junto en lugar de hacer esperar por cada uno
+  const perdidos = [c, ...(error.codigo === 'SIN_CONEXION' ? Captura.cola.splice(0) : [])];
+  for (const x of perdidos.filter((p) => p.codigo || p.producto_id)) anotarNoAgregado(x, error.message);
+  if (c.renglon || c.quitar) aviso(error.message, 'error', 5000);
+  // Se vuelve a leer lo que quedó guardado: la pieza pudo entrar aunque la respuesta se haya perdido
+  const guardado = abierto() ? await api(c.documento).catch(() => Apoyos.actual || Apoyos.pedidoActual) : null;
+  if (guardado && abierto()) refrescarDocumento(guardado);
+  pintarNoAgregados();
+}
+
+function anotarNoAgregado(c, motivo) {
+  const nombre = c.nombre || c.codigo;
+  const ya = Captura.noAgregados.find((x) => x.documento === c.documento && x.nombre === nombre && x.motivo === motivo);
+  if (ya) ya.cantidad += c.cantidad;
+  else Captura.noAgregados.push({ documento: c.documento, nombre, cantidad: c.cantidad, motivo });
+}
+
+// Quien escanea va viendo las cajas, no la pantalla: lo que no entró se queda a la vista hasta que lo ve
+function pintarNoAgregados() {
+  const franja = document.getElementById('captura-no-agregados');
+  if (!franja) return;
+  const lista = Captura.noAgregados.filter((x) => x.documento === documentoAbierto());
+  franja.hidden = lista.length === 0;
+  const motivos = [...new Set(lista.map((x) => x.motivo))].map((motivo) => {
+    const piezas = lista.filter((x) => x.motivo === motivo).map((x) => `${x.nombre} (${x.cantidad} pieza${x.cantidad === 1 ? '' : 's'})`);
+    return `${piezas.join(', ')}: ${motivo}`;
+  });
+  franja.querySelector('span').textContent = `Sin agregar: ${motivos.join(' · ')} Revisa las cantidades de la lista antes de volver a escanear.`;
+}
+
+// Antes de enviar, imprimir o cancelar: que ya esté guardado todo lo que se escaneó. Regresa false si algo no entró
+// (primero se ve eso) o si mientras tanto se salió de la lista
+async function capturaLista() {
+  const abierto = documentoAbierto();
+  const { fallos } = Captura;
+  while (Captura.trabajo) await Captura.trabajo;
+  return Captura.fallos === fallos && documentoAbierto() === abierto;
+}
+
+const filaDeCantidad = (campo) => (campo instanceof HTMLInputElement && campo.classList.contains('cantidad')
+  ? campo.closest('tr[data-renglon]') : null);
+const sinCeros = (codigo) => String(codigo || '').trim().replace(/^0+/, '');
+
+// El lector se usó con el cursor en la cantidad de un renglón (ahí queda después de escanear) o fuera de los campos:
+// es otra pieza, no una cantidad. Regresa true si el código ya se atendió.
+function escaneoEnTraspaso(leido, destino) {
+  const entrada = entradaCaptura();
+  if (!entrada || !seccionApoyosVisible()) return false;
+  if (destino === entrada && leido.campo === entrada) return false; // lo de siempre: lo atiende el Enter de esa caja
+  const fila = filaDeCantidad(destino);
+  if (!fila && destino !== entrada && esCampo(destino)) return false; // la nota
+  if (leido.campo === entrada) entrada.value = leido.valor; // el cursor se movió a la mitad: ahí quedó un pedazo
+  else if (destino === entrada) entrada.value = '';
+  let seQueda = false;
+  if (fila) {
+    // Una cantidad que se acababa de escribir y no se había guardado vale: primero esa y después la pieza
+    const antes = filaDeCantidad(leido.campo);
+    const escrita = antes && antes.dataset.renglon === fila.dataset.renglon && leido.valor !== leido.campo.defaultValue ? Number(leido.valor) : 0;
+    destino.value = destino.defaultValue;
+    if (escrita > 0) guardarEnOrden({ renglon: fila.dataset.renglon, cantidad: escrita });
+    const renglones = (Apoyos.actual || Apoyos.pedidoActual).renglones;
+    seQueda = sinCeros(renglones.find((r) => String(r.id) === fila.dataset.renglon)?.codigo_barras) === sinCeros(leido.texto);
+  }
+  // Otra pieza del mismo renglón: el cursor sigue en su cantidad, por si ahora se escribe cuántas son
+  if (seQueda) destino.select();
+  else entrada.focus();
+  capturarCodigo(leido.texto);
+  return true;
+}
+
+// Guarda la cantidad que se escribió en un renglón (una sola vez, aunque avisen el Enter y la salida del campo)
+function guardarCantidadEscrita(campo) {
+  if (campo.value === campo.defaultValue) return;
+  const { value: escrito } = campo;
+  campo.value = campo.defaultValue;
+  if (/^\d{8,}$/.test(escrito)) return capturarCodigo(escrito); // ocho dígitos o más no es una cantidad: es un código
+  const cantidad = Number(escrito);
+  if (!(cantidad > 0)) return aviso('La cantidad debe ser mayor a cero', 'error');
+  campo.defaultValue = escrito;
+  campo.value = escrito;
+  guardarEnOrden({ renglon: filaDeCantidad(campo).dataset.renglon, cantidad });
+}
+
+// Vuelve a pintar los renglones sin quitarle el cursor a quien sigue escaneando o escribiendo
+function repintarRenglones(idCuerpo, html, renglonNuevo) {
+  const cuerpo = document.getElementById(idCuerpo);
+  const campo = document.activeElement;
+  const fila = cuerpo.contains(campo) ? filaDeCantidad(campo)?.dataset.renglon : null;
+  const escrita = fila && campo.value !== campo.defaultValue ? campo.value : null;
+  if (fila) campo.value = campo.defaultValue; // al quitar la casilla de la pantalla no cuenta como cantidad nueva
+  cuerpo.innerHTML = html;
+  const casilla = (id) => cuerpo.querySelector(`tr[data-renglon="${id}"] input.cantidad`);
+  const nueva = renglonNuevo ? casilla(renglonNuevo) : null;
+  nueva?.closest('tr').classList.add('recien-agregado');
+  const entrada = entradaCaptura();
+  if (!entrada || !seccionApoyosVisible() || hayModalAbierto()) return;
+  const misma = fila ? casilla(fila) : null;
+  if (misma && escrita !== null) { // va a la mitad de una cantidad (o de un código): sigue donde iba
+    misma.focus();
+    misma.value = escrita;
+    return;
+  }
+  const enOtraCosa = Captura.cola.length > 0 || (campo === entrada && entrada.value !== '') || (esCampo(campo) && campo !== entrada && !fila);
+  const siguiente = nueva && !enOtraCosa ? nueva : misma || (fila ? entrada : null);
+  if (!siguiente) return;
+  siguiente.focus();
+  siguiente.select();
 }
 
 // El código no está en el catálogo: se ofrece darlo de alta sin salir del apoyo
-function ofrecerAltaProducto(codigo) {
+function ofrecerAltaProducto(captura) {
+  const { codigo } = captura;
+  // Si se sigue escaneando con este aviso enfrente, esa pieza entra y el código desconocido queda anotado en la lista
+  const seguirEscaneando = (modal) => {
+    modal.alEscanear = (leido) => {
+      cerrarModal();
+      if (leido.campo === entradaCaptura()) leido.campo.value = leido.valor; // el aviso salió a la mitad del código
+      anotarNoAgregado(captura, 'no está en el catálogo.');
+      pintarNoAgregados();
+      capturarCodigo(leido.texto);
+      return true;
+    };
+  };
   // Solo la central da de alta productos (ahí se fijan los precios de todas las sucursales)
   if (!(App.usuario.rol === 'admin' && App.usuario.es_central === 1)) {
-    abrirModal(`
+    seguirEscaneando(abrirModal(`
       <h3>Ese código no está en el catálogo</h3>
       <p>El código <b>${escaparHtml(codigo)}</b> no existe todavía. Pide a la farmacia central que lo dé de alta;
          después podrás escanearlo.</p>
-      <div class="pie"><button class="boton" onclick="cerrarModal()">Entendido</button></div>`);
+      <div class="pie"><button class="boton" onclick="cerrarModal()">Entendido</button></div>`));
     return;
   }
   const modal = abrirModal(`
@@ -507,9 +690,18 @@ function ofrecerAltaProducto(codigo) {
       <button class="boton" onclick="cerrarModal()">Cerrar</button>
       <button class="boton exito" id="alta-producto">Dar de alta el producto</button>
     </div>`);
+  seguirEscaneando(modal);
   modal.querySelector('#alta-producto').addEventListener('click', () => {
     formularioProducto({ codigo_barras: codigo });
   });
+}
+
+// Con la pregunta de enviar enfrente, el Enter del lector no la contesta ni se pierde la pieza sin avisar
+function noEscanearAqui(modal) {
+  modal.alEscanear = () => {
+    aviso('Esa pieza no se agregó: cierra esta ventana y vuelve a escanearla', 'error', 5000);
+    return true;
+  };
 }
 
 // Buscar por nombre (F3): para el apoyo que se arma o para el pedido de una sucursal a la central
@@ -543,22 +735,10 @@ async function buscarProductoParaApoyo(para = 'apoyo') {
       </tr>`)
       .join('') || '<tr><td colspan="4" class="vacio">Sin resultados</td></tr>';
   }
-  async function elegir(producto) {
+  function elegir(producto) {
     if (!producto) return;
     cerrarModal();
-    try {
-      if (esPedido) {
-        const pedido = await api(`/api/pedidos/${Apoyos.pedidoActual.id}/renglones`, { method: 'POST', body: { producto_id: producto.id, cantidad: 1 } });
-        const renglon = pedido.renglones.find((r) => r.producto_id === producto.id);
-        refrescarPedido(pedido, renglon ? renglon.id : null);
-      } else {
-        const apoyo = await api(`/api/apoyos/${Apoyos.actual.id}/renglones`, { method: 'POST', body: { producto_id: producto.id, cantidad: 1 } });
-        const renglon = apoyo.renglones.find((r) => r.producto_id === producto.id);
-        refrescarApoyo(apoyo, renglon ? renglon.id : null);
-      }
-    } catch (err) {
-      aviso(err.message, 'error');
-    }
+    guardarEnOrden({ producto_id: producto.id, nombre: producto.descripcion, cantidad: 1 });
   }
   let temporizador = null;
   modal.querySelector('#ba-texto').addEventListener('input', () => {
@@ -578,31 +758,22 @@ async function buscarProductoParaApoyo(para = 'apoyo') {
   });
 }
 
-async function cambiarCantidadApoyo(renglonId, cantidad) {
-  try {
-    const apoyo = await api(`/api/apoyos/${Apoyos.actual.id}/renglones/${renglonId}`, {
-      method: 'PUT',
-      body: { cantidad },
-    });
-    refrescarApoyo(apoyo);
-  } catch (err) {
-    aviso(err.message, 'error');
-    refrescarApoyo(Apoyos.actual);
-  }
-}
-
 async function guardarNotaApoyo() {
   const entrada = document.getElementById('apoyo-nota');
   if (!entrada || !Apoyos.actual || Apoyos.actual.estado !== 'borrador') return;
   if ((Apoyos.actual.nota || '') === entrada.value.trim()) return;
-  Apoyos.actual = await api('/api/apoyos/' + Apoyos.actual.id, {
+  const { id } = Apoyos.actual;
+  while (Captura.trabajo) await Captura.trabajo; // en orden con lo escaneado
+  const guardado = await api('/api/apoyos/' + id, {
     method: 'PUT',
     body: { nota: entrada.value },
   });
+  if (Apoyos.actual && Apoyos.actual.id === id) Apoyos.actual = guardado;
 }
 
 // ---------- Enviar ----------
-function confirmarEnvioApoyo() {
+async function confirmarEnvioApoyo() {
+  if (!await capturaLista()) return;
   const apoyo = Apoyos.actual;
   if (apoyo.renglones.length === 0) return aviso('El apoyo no tiene productos', 'error');
   const modal = abrirModal(`
@@ -634,6 +805,7 @@ function confirmarEnvioApoyo() {
       errorEl.hidden = false;
     }
   }
+  noEscanearAqui(modal);
   modal.querySelector('#envio-solo').addEventListener('click', () => enviar(false));
   modal.querySelector('#envio-imprimir').addEventListener('click', () => enviar(true));
 }
@@ -673,7 +845,9 @@ function cancelarApoyo() {
 
 // La farmacia que armó el borrador lo descarta mientras no lo envía (no mueve inventario)
 async function descartarApoyo() {
+  await capturaLista();
   const apoyo = Apoyos.actual;
+  if (!apoyo) return;
   const confirmado = await confirmar({
     titulo: `Descartar el borrador folio ${apoyo.folio}`,
     mensaje: `Se borrará la lista para ${apoyo.destino}. Todavía no ha movido inventario${apoyo.pedido_folio ? ` y el pedido #${apoyo.pedido_folio} seguirá pendiente de surtir` : ''}.`,
@@ -746,8 +920,10 @@ function pintarPedido(pedido) {
              <div class="ayuda-teclas">
                <span><b>Enter</b> Agrega el producto</span>
                <span><b>F3</b> Buscar por nombre</span>
+               <span>Cada vez que escaneas suma una pieza; también puedes escribir cuántas</span>
                <span>Lo que tienes en cero o bajo mínimo: <b>Sugerencias</b></span>
-             </div>`
+             </div>
+             ${FRANJA_NO_AGREGADOS}`
           : ''}
         <div class="contenedor-tabla">
           <table class="tabla tabla-apoyo">
@@ -794,36 +970,15 @@ function pintarPedido(pedido) {
 
   const codigo = document.getElementById('pedido-codigo');
   if (codigo) codigo.focus();
+  pintarNoAgregados();
 }
 
 function refrescarPedido(pedido, renglonNuevo = null) {
   Apoyos.pedidoActual = pedido;
   const editable = (pedido.estado === 'borrador' || pedido.estado === 'enviado') && pedido.sucursal_id === App.usuario.sucursal_id;
-  document.getElementById('pedido-cuerpo').innerHTML = filasPedido(pedido, editable);
+  repintarRenglones('pedido-cuerpo', filasPedido(pedido, editable), renglonNuevo);
   document.getElementById('pedido-piezas').textContent = pedido.piezas;
   document.getElementById('pedido-productos').textContent = pedido.renglones.length;
-  if (renglonNuevo) {
-    const fila = document.querySelector(`#pedido-cuerpo tr[data-renglon="${renglonNuevo}"]`);
-    if (fila) {
-      fila.classList.add('recien-agregado');
-      const entrada = fila.querySelector('input.cantidad');
-      if (entrada) { entrada.focus(); entrada.select(); }
-    }
-  }
-}
-
-async function agregarAlPedido(codigo) {
-  try {
-    const pedido = await api(`/api/pedidos/${Apoyos.pedidoActual.id}/renglones`, {
-      method: 'POST',
-      body: { codigo_barras: codigo, cantidad: 1 },
-    });
-    const renglon = pedido.renglones.find((r) => (r.codigo_barras || '') === codigo.trim());
-    refrescarPedido(pedido, renglon ? renglon.id : null);
-  } catch (err) {
-    if (/Producto no encontrado/i.test(err.message)) return ofrecerAltaProducto(codigo);
-    aviso(err.message, 'error');
-  }
 }
 
 async function mostrarSugerencias() {
@@ -877,6 +1032,7 @@ async function mostrarSugerencias() {
       errorEl.hidden = false;
       return;
     }
+    await capturaLista();
     let pedido = Apoyos.pedidoActual;
     for (const renglon of elegidos) {
       pedido = await api(`/api/pedidos/${pedido.id}/renglones`, { method: 'POST', body: renglon });
@@ -888,7 +1044,9 @@ async function mostrarSugerencias() {
 }
 
 async function cancelarPedido() {
+  await capturaLista();
   const pedido = Apoyos.pedidoActual;
+  if (!pedido) return;
   const modal = abrirModal(`
     <h3>Cancelar el pedido folio ${pedido.folio}</h3>
     <p>Se va a cancelar este pedido. La central dejará de surtirlo y ya no se podrá recibir en apoyo.</p>
@@ -914,6 +1072,7 @@ async function cancelarPedido() {
 }
 
 async function enviarPedido() {
+  if (!await capturaLista()) return;
   const pedido = Apoyos.pedidoActual;
   if (pedido.renglones.length === 0) return aviso('El pedido no tiene productos', 'error');
   const nota = document.getElementById('pedido-nota')?.value || '';
@@ -928,6 +1087,7 @@ async function enviarPedido() {
       <button class="boton" onclick="cerrarModal()">Todavía no</button>
       <button class="boton exito grande" id="pedido-confirmar">${pedido.estado === 'enviado' ? 'Guardar cambios' : 'Mandar pedido'}</button>
     </div>`);
+  noEscanearAqui(modal);
   modal.querySelector('#pedido-confirmar').addEventListener('click', async () => {
     const errorEl = modal.querySelector('#pedido-error');
     errorEl.hidden = true;
@@ -1101,69 +1261,44 @@ document.getElementById('apoyos-editor').addEventListener('click', (e) => {
     case 'cancelar-apoyo': cancelarApoyo(); break;
     case 'descartar-apoyo': descartarApoyo(); break;
     case 'cancelar-pedido': cancelarPedido(); break;
-    case 'imprimir-apoyo': imprimirApoyo(Apoyos.actual); break;
+    case 'imprimir-apoyo': capturaLista().then((bien) => { if (bien) imprimirApoyo(Apoyos.actual); }); break;
+    case 'captura-vista':
+      Captura.noAgregados = Captura.noAgregados.filter((x) => x.documento !== documentoAbierto());
+      pintarNoAgregados();
+      entradaCaptura()?.focus();
+      break;
     case 'buscar-pedido': buscarProductoParaApoyo('pedido'); break;
     case 'quitar-renglon':
-      api(`/api/apoyos/${Apoyos.actual.id}/renglones/${boton.dataset.id}`, { method: 'DELETE' })
-        .then(refrescarApoyo)
-        .catch((err) => aviso(err.message, 'error'));
+    case 'quitar-renglon-pedido':
+      guardarEnOrden({ quitar: boton.dataset.id });
       break;
     case 'enviar-pedido': enviarPedido(); break;
     case 'sugerencias': mostrarSugerencias(); break;
-    case 'imprimir-pedido': imprimirPedido(Apoyos.pedidoActual); break;
-    case 'quitar-renglon-pedido':
-      api(`/api/pedidos/${Apoyos.pedidoActual.id}/renglones/${boton.dataset.id}`, { method: 'DELETE' })
-        .then(refrescarPedido)
-        .catch((err) => aviso(err.message, 'error'));
-      break;
+    case 'imprimir-pedido': capturaLista().then((bien) => { if (bien) imprimirPedido(Apoyos.pedidoActual); }); break;
   }
 });
 
 document.getElementById('apoyos-editor').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
-  if (e.target.id === 'apoyo-codigo') {
+  if (e.target === entradaCaptura()) {
     e.preventDefault();
     const codigo = e.target.value.trim();
     e.target.value = '';
-    if (codigo) agregarAlApoyo(codigo);
-  } else if (e.target.id === 'pedido-codigo') {
+    if (codigo) capturarCodigo(codigo);
+  } else if (filaDeCantidad(e.target)) {
     e.preventDefault();
-    const codigo = e.target.value.trim();
-    e.target.value = '';
-    if (codigo) agregarAlPedido(codigo);
-  } else if (e.target.classList.contains('cantidad')) {
-    e.preventDefault();
-    e.target.blur(); // dispara el change y guarda
-    document.getElementById('apoyo-codigo')?.focus();
-    document.getElementById('pedido-codigo')?.focus();
+    guardarCantidadEscrita(e.target);
+    entradaCaptura()?.focus();
   }
 });
 
+// La cantidad también se guarda al cambiarla con las flechas o al salir de ella; la nota, al salir del campo
 document.getElementById('apoyos-editor').addEventListener('change', (e) => {
-  if (!e.target.classList.contains('cantidad')) return;
-  const renglon = e.target.closest('tr[data-renglon]').dataset.renglon;
-  const cantidad = Number(e.target.value);
-  if (!(cantidad > 0)) {
-    aviso('La cantidad debe ser mayor a cero', 'error');
-    if (Apoyos.actual) refrescarApoyo(Apoyos.actual);
-    else refrescarPedido(Apoyos.pedidoActual);
-    return;
-  }
-  if (Apoyos.actual) {
-    cambiarCantidadApoyo(renglon, cantidad);
-  } else if (Apoyos.pedidoActual) {
-    api(`/api/pedidos/${Apoyos.pedidoActual.id}/renglones/${renglon}`, {
-      method: 'PUT',
-      body: { cantidad },
-    })
-      .then((p) => refrescarPedido(p))
-      .catch((err) => aviso(err.message, 'error'));
-  }
+  if (filaDeCantidad(e.target)) guardarCantidadEscrita(e.target);
 });
-
-// La nota se guarda al salir del campo
 document.getElementById('apoyos-editor').addEventListener('focusout', (e) => {
-  if (e.target.id === 'apoyo-nota') guardarNotaApoyo();
+  if (filaDeCantidad(e.target)) guardarCantidadEscrita(e.target);
+  if (e.target.id === 'apoyo-nota') guardarNotaApoyo().catch((err) => aviso(err.message, 'error'));
 });
 
 // F3 busca por nombre (en el apoyo que se arma o en el pedido que se hace)

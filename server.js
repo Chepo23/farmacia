@@ -2,11 +2,13 @@ require('dotenv').config({ quiet: true }); // sin los consejos que dotenv escrib
 
 const path = require('path');
 const express = require('express');
-const { router: authRouter, requiereSesion } = require('./src/auth');
+const { router: authRouter, requiereSesion, iniciar: revisarCuentas } = require('./src/auth');
 const inventario = require('./src/inventario');
 const respaldos = require('./src/respaldos');
 const bitacora = require('./src/bitacora');
 const subirVentas = require('./src/subir-ventas');
+const estadoApoyo = require('./src/estado-apoyo');
+const operaciones = require('./src/operaciones');
 
 const app = express();
 app.disable('x-powered-by');
@@ -19,6 +21,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/vendor/zxing', express.static(path.join(__dirname, 'node_modules', '@zxing', 'library', 'umd'), { maxAge: '7d' }));
 
 app.use('/api/auth', authRouter);
+app.use('/api', operaciones.unaVez);
+app.post('/api/movil/operacion', requiereSesion, operaciones.consultar);
 app.use('/api/sync', require('./src/routes/sync'));
 app.use('/api/config', requiereSesion, require('./src/routes/config'));
 app.use('/api/productos', requiereSesion, require('./src/routes/productos'));
@@ -66,6 +70,8 @@ const servidor = app.listen(PORT, HOST, () => {
   respaldos.iniciar();
   bitacora.iniciar();
   subirVentas.iniciar();
+  estadoApoyo.iniciar();
+  revisarCuentas();
 });
 servidor.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {

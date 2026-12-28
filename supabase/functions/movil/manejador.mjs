@@ -10,7 +10,7 @@
 // Web Crypto, así se prueba en Node con la central falsa y se publica tal cual en Supabase.
 // Lo del jefe (movimientos, cambios, inventario de las sucursales e inventario del día) vive en
 // supervision.mjs, que también usa el servidor de cada computadora.
-import { crearSupervision, describirCambiosProducto } from './supervision.mjs';
+import { codigoEnPiezas, crearSupervision, describirCambiosProducto } from './supervision.mjs';
 import { crearVentasCentral } from './ventas.mjs';
 import { conCodigo, filtroBusqueda, ordenarEncontrados, patronesSinAcentos } from './busqueda.mjs';
 
@@ -92,6 +92,12 @@ function normalizarProducto(p) {
   };
 }
 
+// Las piezas que escribe una persona: ninguna es un código de barras que cayó en la cantidad
+function revisarPiezas(...cantidades) {
+  const problema = cantidades.map(codigoEnPiezas).find(Boolean);
+  if (problema) throw new ErrorApp(problema);
+}
+
 // Mismas reglas que el formulario de producto de la computadora
 function validarProducto(body) {
   const descripcion = String(body.descripcion || '').trim();
@@ -132,7 +138,10 @@ function validarProducto(body) {
   return datos;
 }
 
-export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar = console.error, zona = undefined } = {}) {
+// enSegundoPlano: recibe lo que se debe terminar aunque el celular ya se haya desconectado
+export function crearManejador({
+  supabase, origenesPermitidos = ['*'], registrar = console.error, zona = undefined, enSegundoPlano = () => {},
+} = {}) {
   const sb = () => supabase;
 
   async function consultar(builder) {
@@ -428,9 +437,90 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
     return sucursal;
   }
 
+  // ---------- Que nada se guarde dos veces ----------
+  // Con mala señal la petición puede llegar y la respuesta no: el celular no sabe si se guardó, y al repetirla se
+  // duplicaban la entrada, el conteo o la cotización. Por eso cada una trae una clave propia (operacion) que se aparta en
+  // la central antes de hacerla: si llega otra vez se contesta lo mismo sin repetirla, y el celular puede preguntar en
+  // qué quedó. Se apartan en "bitacora" (su clave ya es única) con fecha de 1970, que no entra en ningún registro ni
+  // reporte, y se borran a la semana. La computadora hace lo mismo en src/operaciones.js.
+  const OPERACION_MAX_MS = 3 * 60000; // si en este tiempo no se supo el resultado, se quedó a la mitad
+
+  function claveOperacion(usuario, operacion) {
+    if (!/^[\w-]{16,64}$/.test(String(operacion || ''))) throw new ErrorApp('La solicitud no es válida');
+    return `op:${usuario.id}:${operacion}`;
+  }
+
+  // Regresa null si era nueva; si no, { estado, respuesta }: 'hecho', 'proceso', 'incierto' (se quedó a la mitad) o 'anulada'
+  async function apartarOperacion(clave, estado) {
+    for (let vuelta = 0; ; vuelta += 1) {
+      try {
+        await consultar(sb().from('bitacora').insert({ clave, fecha: '1970-01-01T00:00:00Z', tipo: 'operacion_celular', detalle: { estado }, origen: 'celular' }));
+        return null;
+      } catch (error) {
+        if (error.codigo !== '23505' || vuelta === 3) throw error;
+      }
+      const { data } = await consultar(sb().from('bitacora').select('detalle,created_at').eq('clave', clave).limit(1));
+      if (!data || !data[0]) continue; // no se pudo hacer y se soltó en este momento
+      const { estado: actual, respuesta } = data[0].detalle;
+      const atorada = actual === 'proceso' && Date.now() - Date.parse(data[0].created_at) > OPERACION_MAX_MS;
+      return { estado: atorada ? 'incierto' : actual, respuesta };
+    }
+  }
+
+  let limpias = false;
+  function limpiarOperaciones() {
+    if (limpias) return;
+    limpias = true;
+    const semana = new Date(Date.now() - 7 * 86400000).toISOString();
+    enSegundoPlano(consultar(sb().from('bitacora').delete().eq('tipo', 'operacion_celular').lt('created_at', semana)).catch(() => {}));
+  }
+
+  async function hacerUnaVez(usuario, operacion, hacer) {
+    const clave = claveOperacion(usuario, operacion);
+    let previa;
+    try {
+      previa = await apartarOperacion(clave, 'proceso');
+    } catch (error) {
+      if (!/^(PGRST205|42P01)$/.test(error.codigo)) throw error;
+      return hacer(); // la base central todavía no tiene esa tabla: sin esta protección, como antes
+    }
+    if (previa) {
+      if (previa.estado === 'hecho') return { ...previa.respuesta, repetida: true };
+      if (previa.estado === 'anulada') throw new ErrorApp('Se cortó la señal y no se guardó. Inténtalo otra vez.', { status: 409, codigo: 'ANULADA' });
+      throw new ErrorApp('Todavía se está guardando; espera un momento.', { status: 409, codigo: 'EN_PROCESO' });
+    }
+    limpiarOperaciones();
+    let respuesta;
+    try {
+      respuesta = await hacer();
+    } catch (error) {
+      await consultar(sb().from('bitacora').delete().eq('clave', clave)).catch(() => {}); // no se guardó nada: se puede repetir
+      throw error;
+    }
+    const { existencias: _e, renglones: _r, ...resumen } = respuesta; // las listas largas no le hacen falta al celular
+    for (let vuelta = 1; ; vuelta += 1) {
+      try {
+        await consultar(sb().from('bitacora').update({ detalle: { estado: 'hecho', respuesta: resumen } }).eq('clave', clave));
+        return respuesta;
+      } catch (error) {
+        if (vuelta === 3) {
+          registrar('No se pudo anotar que ya se hizo una operación del celular:', error.message);
+          return respuesta;
+        }
+        await esperar(vuelta * 250);
+      }
+    }
+  }
+
   // ---------- Rutas ----------
   const rutas = [];
   const ruta = (metodo, patron, fn, { publica = false } = {}) => rutas.push({ metodo, patron, fn, publica });
+
+  // ¿En qué quedó lo que mandó el celular y no supo si llegó? Si no había llegado queda anulada: aunque llegue tarde ya no
+  // se guarda, así el celular la puede mandar de nuevo.
+  ruta('POST', /^\/api\/movil\/operacion$/, async ({ usuario, cuerpo }) => (
+    await apartarOperacion(claveOperacion(usuario, cuerpo.clave), 'anulada') || { estado: 'anulada' }
+  ));
 
   // Vincular el celular con el código que dio la computadora
   ruta('POST', /^\/api\/movil\/vincular$/, async ({ cuerpo, req }) => {
@@ -560,6 +650,7 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
     if (!producto) throw new ErrorApp('Producto no encontrado', { status: 404 });
     if (!producto.usa_inventario) throw new ErrorApp('Este producto no controla inventario');
     const { tipo, cantidad, minimo, nota } = cuerpo;
+    revisarPiezas(cantidad, minimo);
     const soloMinimo = (tipo === undefined || tipo === '' || tipo === 'minimo') && (cantidad === undefined || cantidad === '' || cantidad === null);
     if (soloMinimo) {
       if (minimo === undefined || minimo === '' || minimo === null) throw new ErrorApp('Indica la cantidad del movimiento o el nuevo mínimo');
@@ -589,11 +680,13 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
       if (tipo === 'entrada') {
         const cantidad = Number(r.cantidad);
         if (!Number.isFinite(cantidad) || !(cantidad > 0)) throw new ErrorApp('Hay una cantidad no válida en la lista');
+        revisarPiezas(cantidad);
         porProducto.set(id, { cantidad: (porProducto.get(id)?.cantidad || 0) + cantidad });
       } else {
         const contado = Number(r.contado);
         const alContar = Number(r.existencia_al_contar);
         if (!Number.isFinite(contado) || contado < 0 || !Number.isFinite(alContar)) throw new ErrorApp('Hay un conteo no válido en la lista');
+        revisarPiezas(contado);
         porProducto.set(id, { contado, alContar });
       }
     }
@@ -676,6 +769,7 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
     const minimoInicial = numeroONulo(cuerpo.minimo_inicial) ?? 0;
     if (existenciaInicial < 0) throw new ErrorApp('Existencia inicial no válida');
     if (minimoInicial < 0) throw new ErrorApp('Mínimo inicial no válido');
+    revisarPiezas(existenciaInicial, minimoInicial);
     if (datos.codigo_barras) {
       const { data: existente } = await consultar(conCodigo(sb().from('productos').select('id'), datos.codigo_barras).limit(1));
       if (existente && existente.length) throw new ErrorApp('Ya existe un producto con ese código de barras');
@@ -828,6 +922,7 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
       if (!(id > 0)) throw new ErrorApp('Producto no válido en la cotización');
       const cantidad = Number(r.cantidad);
       if (!Number.isFinite(cantidad) || !(cantidad > 0)) throw new ErrorApp('Hay una cantidad no válida en la cotización');
+      revisarPiezas(cantidad);
       let precio = null;
       if (r.precio_unitario !== undefined && r.precio_unitario !== null && r.precio_unitario !== '') {
         precio = Number(r.precio_unitario);
@@ -1100,8 +1195,10 @@ export function crearManejador({ supabase, origenesPermitidos = ['*'], registrar
         if (!sesion) return responder(req, 401, { error: 'Este celular no está vinculado o la sesión se cerró', codigo: 'SIN_SESION' });
         contexto = { ...contexto, ...sesion };
       }
-      const resultado = await destino.fn(contexto);
-      return responder(req, 200, resultado);
+      if (!contexto.usuario || !cuerpo.operacion) return responder(req, 200, await destino.fn(contexto));
+      const trabajo = hacerUnaVez(contexto.usuario, cuerpo.operacion, () => destino.fn(contexto));
+      enSegundoPlano(trabajo.catch(() => {}));
+      return responder(req, 200, await trabajo);
     } catch (error) {
       if (error instanceof ErrorApp) {
         return responder(req, error.status, { error: error.message, codigo: error.codigo || undefined, ...(error.datos || {}) });

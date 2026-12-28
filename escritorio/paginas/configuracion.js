@@ -6,9 +6,7 @@ const $ = (id) => document.getElementById(id);
 const estado = { primeraVez: true, conf: {}, anterior: null };
 
 function escapar(texto) {
-  const div = document.createElement('div');
-  div.textContent = texto ?? '';
-  return div.innerHTML;
+  return String(texto ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function tamanio(bytes) {

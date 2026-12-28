@@ -6,6 +6,7 @@ const catalogo = require('../catalogo');
 const inventario = require('../inventario');
 const traspasos = require('../traspasos');
 const { manejar } = require('../central');
+const { codigoEnPiezas } = require('../../supabase/functions/movil/supervision.mjs');
 
 const router = express.Router();
 
@@ -166,9 +167,10 @@ router.post('/:id/renglones', manejar(async (req, res) => {
   if (!producto) return res.status(404).json({ error: 'Producto no encontrado' });
   const cantidad = Number(req.body?.cantidad ?? 1);
   if (!Number.isFinite(cantidad) || !(cantidad > 0)) return res.status(400).json({ error: 'Cantidad no válida' });
+  if (codigoEnPiezas(cantidad)) return res.status(400).json({ error: codigoEnPiezas(cantidad) });
 
   await traspasos.sumarRenglonPedido(pedido.id, producto, cantidad);
-  res.json(await pedidoCompleto(pedido.id));
+  res.json({ ...await pedidoCompleto(pedido.id), agregado: producto.id });
 }));
 
 router.put('/:id/renglones/:renglon', manejar(async (req, res) => {
@@ -180,6 +182,7 @@ router.put('/:id/renglones/:renglon', manejar(async (req, res) => {
   }
   const cantidad = Number(req.body?.cantidad);
   if (!Number.isFinite(cantidad) || !(cantidad > 0)) return res.status(400).json({ error: 'Cantidad no válida' });
+  if (codigoEnPiezas(cantidad)) return res.status(400).json({ error: codigoEnPiezas(cantidad) });
   await traspasos.cambiarCantidadPedido(pedido.id, Number(req.params.renglon), cantidad);
   res.json(await pedidoCompleto(pedido.id));
 }));

@@ -20,7 +20,7 @@ const SUCURSALES = [
   { id: 3, nombre: 'Sucursal Sur', direccion: 'Calle Sur 30', telefono: '6530000003', es_central: false, activa: true },
 ];
 
-async function escenarioCentral({ computadoras = ['central', 'norte', 'sur'] } = {}) {
+async function escenarioCentral({ computadoras = ['central', 'norte', 'sur'], envExtra = {} } = {}) {
   const central = await iniciarCentralFalsa();
   sembrarBase(central.db, {
     sucursales: SUCURSALES,
@@ -33,7 +33,7 @@ async function escenarioCentral({ computadoras = ['central', 'norte', 'sur'] } =
   });
   const servidores = {};
   try {
-    for (const nombre of computadoras) servidores[nombre] = await iniciarServidor({ nombre, centralUrl: central.url });
+    for (const nombre of computadoras) servidores[nombre] = await iniciarServidor({ nombre, centralUrl: central.url, envExtra });
   } catch (error) {
     for (const s of Object.values(servidores)) await s.cerrar();
     await central.cerrar();
