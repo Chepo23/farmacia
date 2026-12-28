@@ -440,6 +440,8 @@ agregarColumna('inventario_pendiente', 'intento', 'TEXT');
 agregarColumna('venta_detalle', 'descuenta_inventario', 'INTEGER');
 // Precio normal del producto al momento de la venta (para mostrar el ahorro por mayoreo)
 agregarColumna('venta_detalle', 'precio_lista', 'REAL');
+// 1 si el precio salió de una cotización (en el ticket dice "precio cotizado" y no "mayoreo")
+agregarColumna('venta_detalle', 'cotizado', 'INTEGER NOT NULL DEFAULT 0');
 
 // Cancelación de ventas (solo ventas que todavía no entran a un corte)
 agregarColumna('ventas', 'cancelada', 'INTEGER NOT NULL DEFAULT 0');

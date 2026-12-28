@@ -241,10 +241,26 @@ function normalizarRenglones(renglones) {
       precio = Number(r.precio_unitario);
       if (!Number.isFinite(precio) || precio < 0) throw new ErrorApp('Hay un precio no válido en la cotización');
     }
+    // El precio de lista que se veía al agregarlo (el celular lo manda para saber si cambió mientras tanto)
+    const vista = r.precio_lista !== undefined && r.precio_lista !== null && r.precio_lista !== '' && Number.isFinite(Number(r.precio_lista))
+      ? r2(r.precio_lista) : null;
     const previo = porProducto.get(id);
-    porProducto.set(id, { cantidad: r2((previo?.cantidad || 0) + cantidad), precio: precio ?? previo?.precio ?? null });
+    porProducto.set(id, { cantidad: r2((previo?.cantidad || 0) + cantidad), precio: precio ?? previo?.precio ?? null, lista: vista ?? previo?.lista ?? null });
   }
   return porProducto;
+}
+
+// Si el precio de lista cambió desde que se agregó el producto, la cotización no se manda: quien la arma pone los
+// de hoy y la revisa (igual que la función del celular)
+function revisarPreciosDeLista(porProducto, productos) {
+  const cambiaron = [...porProducto]
+    .filter(([id, r]) => r.lista != null && Math.abs(r.lista - r2(productos.get(id).precio_venta)) > 0.004)
+    .map(([id, r]) => ({ producto_id: id, descripcion: productos.get(id).descripcion, antes: r.lista, ahora: r2(productos.get(id).precio_venta) }));
+  if (!cambiaron.length) return;
+  throw new ErrorApp(cambiaron.length === 1
+    ? `Cambió el precio de "${cambiaron[0].descripcion}" ($${cambiaron[0].antes.toFixed(2)} → $${cambiaron[0].ahora.toFixed(2)}): revísalo y vuelve a enviar la cotización`
+    : `Cambió el precio de ${cambiaron.length} productos desde que se agregaron: revísalos y vuelve a enviar la cotización`,
+  { status: 409, codigo: 'PRECIOS_CAMBIARON', datos: { cambiaron } });
 }
 
 async function siguienteFolio() {
@@ -262,6 +278,7 @@ async function crear(usuario, cuerpo = {}) {
   const productos = await catalogo.porIds([...porProducto.keys()]);
   const faltan = [...porProducto.keys()].filter((id) => !productos.has(id));
   if (faltan.length) throw new ErrorApp(`Hay productos que ya no están en el catálogo (${faltan.join(', ')})`, { status: 404 });
+  revisarPreciosDeLista(porProducto, productos);
 
   const detalle = [...porProducto].map(([id, r]) => {
     const p = productos.get(id);

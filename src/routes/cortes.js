@@ -264,15 +264,54 @@ router.get('/pendiente', (req, res) => {
 });
 
 // ---------- Entradas y salidas de efectivo (pago a proveedor, retiro, morralla) ----------
+// Las que salen de un gasto o de un abono cancelado no se quitan aquí: se cancela el gasto (o el abono se queda)
+const DE_OTRO_LADO = `(EXISTS (SELECT 1 FROM gastos g WHERE g.movimiento_caja_id = m.id) OR m.concepto LIKE 'Abono cancelado de %')`;
+
 router.get('/movimientos', (req, res) => {
   const filas = db
     .prepare(
-      `SELECT m.id, m.tipo, m.monto, m.concepto, m.fecha, u.nombre AS usuario
+      `SELECT m.id, m.tipo, m.monto, m.concepto, m.fecha, m.usuario_id, u.nombre AS usuario, ${DE_OTRO_LADO} AS de_otro_lado
        FROM movimientos_caja m JOIN usuarios u ON u.id = m.usuario_id
        WHERE m.sucursal_id = ? AND m.corte_id IS NULL ORDER BY m.id DESC`
     )
     .all(req.usuario.sucursal_id);
   res.json(filas);
+});
+
+// Quitar una entrada o salida que se capturó mal (por ejemplo $500 en lugar de $50), mientras no entre en un corte.
+// La quita quien la capturó o un administrador, con el motivo; queda en el registro de cambios.
+router.post('/movimientos/:id/quitar', (req, res) => {
+  const m = db
+    .prepare(`SELECT m.*, ${DE_OTRO_LADO} AS de_otro_lado FROM movimientos_caja m WHERE m.id = ? AND m.sucursal_id = ?`)
+    .get(Number(req.params.id), req.usuario.sucursal_id);
+  if (!m) return res.status(404).json({ error: 'No se encontró esa entrada o salida de efectivo' });
+  if (m.corte_id) return res.status(400).json({ error: 'Ya entró en un corte de caja; ya no se puede quitar' });
+  if (m.de_otro_lado) {
+    return res.status(400).json({ error: m.concepto.startsWith('Abono cancelado')
+      ? 'Esta salida es la devolución de un abono cancelado: no se quita aquí'
+      : 'Esta salida es de un gasto: cancélalo en Gastos y sale de aquí solo' });
+  }
+  if (req.usuario.rol !== 'admin' && Number(m.usuario_id) !== Number(req.usuario.id)) {
+    return res.status(403).json({ error: 'Solo quien la capturó o un administrador la puede quitar' });
+  }
+  const motivo = String(req.body?.motivo || '').trim().slice(0, 300);
+  if (!motivo) return res.status(400).json({ error: 'Escribe por qué se quita (por ejemplo: se capturó $500 y eran $50)' });
+  if (m.tipo === 'entrada') {
+    // Sin esa entrada, ¿alcanza el efectivo para lo que ya salió?
+    const disponible = resumenPendiente(req.usuario.sucursal_id).efectivo_esperado;
+    if (m.monto > disponible + 0.005) {
+      return res.status(400).json({ error: `No se puede quitar: sin esa entrada el efectivo esperado quedaría en negativo (se esperan $${disponible.toFixed(2)})` });
+    }
+  }
+  const quitada = db.prepare('DELETE FROM movimientos_caja WHERE id = ? AND corte_id IS NULL').run(m.id).changes;
+  if (!quitada) return res.status(400).json({ error: 'Ya entró en un corte de caja; ya no se puede quitar' });
+  bitacora.registrar({
+    usuario: req.usuario, tipo: 'efectivo_quitado',
+    descripcion: `${m.tipo === 'entrada' ? 'Entrada' : 'Salida'} de $${Number(m.monto).toFixed(2)} (${m.concepto}) del ${String(m.fecha).slice(0, 16)}: ${motivo}`,
+    detalle: { movimiento_id: Number(m.id), tipo: m.tipo, monto: Number(m.monto), concepto: m.concepto, motivo, capturo: Number(m.usuario_id) },
+    alerta: true,
+  });
+  res.json({ ok: true, resumen: resumenPendiente(req.usuario.sucursal_id) });
 });
 
 router.post('/movimientos', manejar(async (req, res) => {

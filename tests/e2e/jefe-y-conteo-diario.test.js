@@ -308,6 +308,9 @@ test('jefe: cuenta, movimientos, cambios e inventario del día', async (t) => {
     const norteHoy = porNombre['Sucursal Norte'].inventario_hoy;
     assert.deepEqual([norteHoy.tarde.estado, norteHoy.tarde.exactitud, norteHoy.manana.estado, norteHoy.en_lista, norteHoy.completo], ['cerrado', 33, 'cerrado', 3, null]);
     assert.equal(porNombre['Sucursal Norte'].conteo_hoy.id, norteHoy.tarde.id);
+    // Ya es la tarde en Norte: si nadie hubiera contado la mañana, se diría "no se contó" (no "por empezar")
+    assert.equal(norteHoy.turno_ahora, 'tarde');
+    assert.ok(['manana', 'tarde'].includes(porNombre['Sucursal Sur'].inventario_hoy.turno_ahora));
     assert.equal(porNombre['Sucursal Sur'].conteo_hoy, null);
     assert.deepEqual(inicio.body.por_autorizar, []);
     assert.ok(inicio.body.alertas.some((c) => c.tipo === 'corte'));

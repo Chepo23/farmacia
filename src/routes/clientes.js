@@ -119,6 +119,12 @@ router.delete('/:id', (req, res) => {
   if (saldo > 0.005) {
     return res.status(400).json({ error: `El cliente todavía debe $${saldo.toFixed(2)}; no se puede dar de baja` });
   }
+  // Con dinero a su favor (abonó y luego se canceló o se devolvió la compra) tampoco: primero se le regresa
+  if (saldo < -0.005) {
+    return res.status(400).json({
+      error: `El cliente tiene $${(-saldo).toFixed(2)} a su favor; no se puede dar de baja. Si se los devuelves, cancela su abono en Estado de cuenta (así salen de la caja en el corte)`,
+    });
+  }
   const prestamos = db
     .prepare(
       `SELECT DISTINCT p.folio FROM prestamos p JOIN prestamo_detalle d ON d.prestamo_id = p.id

@@ -195,6 +195,13 @@ conexión reinicia el sistema, así que termina primero la venta.
   **Devolver productos**: cuántos, por qué y si se puede volver a vender. El programa dice cuánto dinero entregar. Se hace
   en la computadora donde se vendió. **Cancelar venta** sigue siendo para quitar la venta completa antes del corte.
 - **Crédito a clientes:** lo autoriza un administrador. También es el único que puede cancelar un abono equivocado.
+  Si se cancela una venta a crédito que ya tenía abonos, el programa dice cuánto le queda **a favor** al cliente; para
+  regresárselo se cancela su abono (así sale de la caja en el corte). Con dinero a su favor no se le puede dar de baja.
+- **Una entrada o salida de efectivo capturada mal** (por ejemplo $500 en lugar de $50) se quita en **Corte (F7)** con
+  **Quitar**, mientras no entre en un corte: la quita quien la capturó o un administrador, con el motivo, y le queda
+  avisado al jefe. Las que salen de un gasto se cancelan en **Gastos**.
+- **Al cancelar una venta** el programa dice qué devolver según cómo pagó: el efectivo, que con tarjeta el reembolso se
+  hace en la terminal (no sale de la caja) o que a crédito no hay dinero que devolver.
 - **Reimprimir:** el primer ticket de cada venta es el original; los demás dicen **COPIA**.
 - **Sin internet** se sigue cobrando igual. Lo primero que se escanee cuando se va la conexión puede tardar unos 3
   segundos; lo demás ya no espera.

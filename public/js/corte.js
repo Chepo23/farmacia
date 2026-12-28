@@ -72,6 +72,9 @@ async function cargarCorte() {
     }
     pintarDiferencia();
 
+    // Una capturada mal se quita (quien la capturó o un administrador); las de un gasto se cancelan en Gastos
+    const puedeQuitar = (m) => !m.de_otro_lado && (App.usuario.rol === 'admin' || Number(m.usuario_id) === Number(App.usuario.id));
+    Corte.movimientos = movimientos;
     document.getElementById('cuerpo-movimientos-caja').innerHTML = movimientos
       .map((m) => `<tr>
         <td>${escaparHtml(String(m.fecha).slice(11, 16))}</td>
@@ -79,8 +82,9 @@ async function cargarCorte() {
         <td>${escaparHtml(m.concepto)}</td>
         <td>${escaparHtml(m.usuario)}</td>
         <td class="num">${dinero(m.monto)}</td>
+        <td>${puedeQuitar(m) ? `<button class="boton chico peligro-suave" data-quitar-movimiento="${m.id}" title="Se capturó mal: quitarla">Quitar</button>` : ''}</td>
       </tr>`)
-      .join('') || '<tr><td colspan="5" class="vacio">Sin entradas ni salidas de efectivo en este turno</td></tr>';
+      .join('') || '<tr><td colspan="6" class="vacio">Sin entradas ni salidas de efectivo en este turno</td></tr>';
 
     document.getElementById('cuerpo-departamentos-corte').innerHTML = (p.departamentos || [])
       .map((d) => `<tr><td>${escaparHtml(d.departamento)}</td><td class="num">${d.piezas}</td><td class="num">${dinero(d.total)}</td></tr>`)
@@ -133,6 +137,27 @@ function pintarEstadisticas(e, numVentas) {
     ${(e.mas_vendidos || []).length ? `<h4 class="subtitulo-corte">Lo más vendido</h4>
       <table class="tabla-simple">${e.mas_vendidos.map((m) => `<tr><td>${escaparHtml(m.descripcion)}</td><td class="num">${m.piezas} pza.</td><td class="num">${dinero(m.total)}</td></tr>`).join('')}</table>` : ''}`;
 }
+
+document.getElementById('cuerpo-movimientos-caja').addEventListener('click', async (e) => {
+  const boton = e.target.closest('[data-quitar-movimiento]');
+  if (!boton) return;
+  const m = (Corte.movimientos || []).find((x) => Number(x.id) === Number(boton.dataset.quitarMovimiento));
+  if (!m) return;
+  const motivo = await pedirTexto({
+    titulo: `Quitar la ${m.tipo} de ${dinero(m.monto)}`,
+    mensaje: `"${m.concepto}". El efectivo esperado ${m.tipo === 'entrada' ? 'baja' : 'sube'} ${dinero(m.monto)}. Queda anotado en el registro de cambios.`,
+    etiqueta: 'Motivo (por ejemplo: se capturó $500 y eran $50)',
+    boton: 'Quitar',
+  });
+  if (motivo === null) return;
+  try {
+    await api(`/api/cortes/movimientos/${m.id}/quitar`, { method: 'POST', body: { motivo } });
+    aviso(`Se quitó la ${m.tipo} de ${dinero(m.monto)}`, 'exito');
+  } catch (err) {
+    aviso(err.message, 'error', 6000);
+  }
+  cargarCorte();
+});
 
 async function movimientoDeCaja(tipo) {
   if (!App.apertura) {

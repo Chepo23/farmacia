@@ -828,7 +828,9 @@ async function iniciar() {
   document.dispatchEvent(new Event('app:listo'));
 }
 
-iniciar();
+// Después de leer todos los archivos (venta.js, corte.js… vienen después de este y esperan "app:listo")
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => iniciar(), { once: true });
+else iniciar();
 
 // ---------- Paginación de tablas ----------
 // Las tablas largas muestran 10 renglones a la vez con flechas abajo: "‹ 1 de 10 ›  1–10 de 100".

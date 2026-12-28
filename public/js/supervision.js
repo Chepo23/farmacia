@@ -92,10 +92,12 @@ function supChip(s, lista, cantidad, extra = '') {
   return `<button class="sup-chip ${clase}" type="button" data-lista="${lista}" data-sucursal="${s.sucursal_id}">${SUP_LISTAS[lista]} <b>${cantidad}</b>${extra}</button>`;
 }
 
-function supTurno(c, nombre) {
-  if (!c) return `${nombre}: <span class="texto-suave">por empezar</span>`;
+// yaPaso: el turno ya terminó (la mañana, cuando ya es la tarde): si nadie lo contó, no se hizo
+function supTurno(c, nombre, { yaPaso = false } = {}) {
+  if (!c) return yaPaso ? `${nombre}: <b class="texto-peligro">no se contó</b>` : `${nombre}: <span class="texto-suave">por empezar</span>`;
   if (c.estado === 'abierto') return `${nombre}: <b>${c.contados} de ${c.productos}</b> contados`;
   if (c.estado === 'cancelado') return `${nombre}: cancelado`;
+  if (!c.contados) return `${nombre}: <b class="texto-peligro">no se contó</b>`;
   return `${nombre}: <b>${c.exactitud ?? 0}%</b> cuadró${c.por_autorizar ? ` · <b class="texto-peligro">${c.por_autorizar} por autorizar</b>` : ''}`;
 }
 
@@ -104,7 +106,7 @@ function supInventarioHoy(s) {
   const i = s.inventario_hoy;
   if (!i) return supTurno(s.conteo_hoy, 'Inventario');
   if (!i.en_lista && !i.manana && !i.tarde) return '<span class="texto-suave">Inventario: sin lista (ármala en Inventarios → Lista del inventario)</span>';
-  return `${supTurno(i.manana, 'Mañana')} · ${supTurno(i.tarde, 'Tarde')}${i.completo ? ` · Completo: <b>${i.completo.contados} de ${i.completo.productos}</b>` : ''}`;
+  return `${supTurno(i.manana, 'Mañana', { yaPaso: i.turno_ahora === 'tarde' })} · ${supTurno(i.tarde, 'Tarde')}${i.completo ? ` · Completo: <b>${i.completo.contados} de ${i.completo.productos}</b>` : ''}`;
 }
 
 function supVentasHoy(v) {
@@ -461,7 +463,7 @@ function pintarConteoSup() {
     <h3>${escaparHtml(c.sucursal)} · ${escaparHtml(c.titulo || 'Inventario')} · ${escaparHtml(supDiaCorto(c.fecha))} <span class="chip ${(SUP_ESTADOS_CONTEO[c.estado] || [])[1] || ''}">${(SUP_ESTADOS_CONTEO[c.estado] || [c.estado])[0]}</span></h3>
     <div class="sup-datos">
       <span><small>Contados</small><b>${c.contados} de ${c.productos}</b></span>
-      <span><small>Cuadró</small><b>${c.exactitud ?? 0}%</b></span>
+      <span><small>Cuadró</small><b>${c.contados ? `${c.exactitud ?? 0}%` : '—'}</b></span>
       <span><small>Faltan</small><b class="texto-peligro">${dinero(c.faltante)}</b></span>
       <span><small>Sobran</small><b>${dinero(c.sobrante)}</b></span>
     </div>

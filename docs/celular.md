@@ -114,7 +114,8 @@ agrega `MOVIL_ORIGENES=https://farmacia-inventario.pages.dev`.
 Cuando el sistema traiga cambios en la app del celular, repite `npm run movil`,
 vuelve a subir `dist-movil` en Cloudflare (en el proyecto: **New deployment** y arrastra la carpeta) y, si cambió la
 función, vuelve a pegar `dist-funcion\index.ts` en Supabase. Los celulares toman la versión nueva
-solos la siguiente vez que abren la app con internet.
+solos: al volver a la app (aunque se haya quedado abierta) la buscan y, si no hay nada a medias, se recarga; si se está
+capturando algo, sale el aviso *Hay una versión nueva de la app: toca aquí para actualizar*.
 
 ---
 

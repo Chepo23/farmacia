@@ -949,8 +949,11 @@ export function crearManejador({
         precio = Number(r.precio_unitario);
         if (!Number.isFinite(precio) || precio < 0) throw new ErrorApp('Hay un precio no válido en la cotización');
       }
+      // El precio de lista que se veía en el celular al agregarlo (para saber si cambió mientras tanto)
+      const vista = r.precio_lista !== undefined && r.precio_lista !== null && r.precio_lista !== '' && Number.isFinite(Number(r.precio_lista))
+        ? r2(r.precio_lista) : null;
       const previo = porProducto.get(id);
-      porProducto.set(id, { cantidad: r2((previo?.cantidad || 0) + cantidad), precio: precio ?? previo?.precio ?? null });
+      porProducto.set(id, { cantidad: r2((previo?.cantidad || 0) + cantidad), precio: precio ?? previo?.precio ?? null, lista: vista ?? previo?.lista ?? null });
     }
     const productos = new Map();
     for (const lote of lotes([...porProducto.keys()], 150)) {
@@ -959,6 +962,17 @@ export function crearManejador({
     }
     const faltan = [...porProducto.keys()].filter((id) => !productos.has(id));
     if (faltan.length) throw new ErrorApp(`Hay productos que ya no están en el catálogo (${faltan.join(', ')})`, { status: 404 });
+    // Si el precio de lista cambió desde que se agregó el producto (una cotización de ayer, una copia, la cámara con
+    // el producto de hace rato), no se manda: el celular pone los precios de hoy para que se revisen
+    const cambiaron = [...porProducto]
+      .filter(([id, r]) => r.lista != null && Math.abs(r.lista - productos.get(id).precio_venta) > 0.004)
+      .map(([id, r]) => ({ producto_id: id, descripcion: productos.get(id).descripcion, antes: r.lista, ahora: productos.get(id).precio_venta }));
+    if (cambiaron.length) {
+      throw new ErrorApp(cambiaron.length === 1
+        ? `Cambió el precio de "${cambiaron[0].descripcion}" ($${cambiaron[0].antes.toFixed(2)} → $${cambiaron[0].ahora.toFixed(2)}): revísalo y vuelve a enviar la cotización`
+        : `Cambió el precio de ${cambiaron.length} productos desde que se agregaron: revísalos y vuelve a enviar la cotización`,
+      { status: 409, codigo: 'PRECIOS_CAMBIARON', datos: { cambiaron } });
+    }
     const detalle = [...porProducto].map(([id, r]) => {
       const p = productos.get(id);
       const precio = r2(r.precio ?? p.precio_venta);

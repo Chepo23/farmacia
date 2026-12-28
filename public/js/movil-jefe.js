@@ -41,10 +41,12 @@ async function cargarInicio({ fresco = false } = {}) {
   }
 }
 
-function textoTurnoJefe(c, nombre) {
-  if (!c) return `${nombre}: <span class="m-suave">por empezar</span>`;
+// yaPaso: el turno ya terminó (la mañana, cuando ya es la tarde): si nadie lo contó, no se hizo
+function textoTurnoJefe(c, nombre, { yaPaso = false } = {}) {
+  if (!c) return yaPaso ? `${nombre}: <b class="m-rojo">no se contó</b>` : `${nombre}: <span class="m-suave">por empezar</span>`;
   if (c.estado === 'abierto') return `${nombre}: <b>${c.contados} de ${c.productos}</b>${c.contados ? ` · ${c.sin_diferencia} cuadran` : ''}`;
   if (c.estado === 'cancelado') return `${nombre}: cancelado`;
+  if (!c.contados) return `${nombre}: <b class="m-rojo">no se contó</b>`;
   return `${nombre}: <b>${c.exactitud ?? 0}%</b> cuadró${c.por_autorizar ? ` · <b class="m-rojo">${c.por_autorizar} por autorizar</b>` : ''}`;
 }
 
@@ -53,7 +55,7 @@ function textoInventarioHoy(s) {
   const i = s.inventario_hoy;
   if (!i) return textoTurnoJefe(s.conteo_hoy, 'Inventario');
   if (!i.en_lista && !i.manana && !i.tarde) return '<span class="m-suave">Inventario: sin lista (ármala en Más → Lista del inventario)</span>';
-  return `${textoTurnoJefe(i.manana, 'Mañana')} · ${textoTurnoJefe(i.tarde, 'Tarde')}`
+  return `${textoTurnoJefe(i.manana, 'Mañana', { yaPaso: i.turno_ahora === 'tarde' })} · ${textoTurnoJefe(i.tarde, 'Tarde')}`
     + `${i.completo ? ` · Completo: <b>${i.completo.contados} de ${i.completo.productos}</b>` : ''}`;
 }
 
@@ -195,19 +197,31 @@ function rangoMovimientos() {
   return { desde: diaLocal(1 - Number(dias || 1)), hasta: diaLocal(0) };
 }
 
+function pintarChipProducto() {
+  const q = M.jefe.movs.q;
+  $('mov-producto').innerHTML = q ? `<button class="m-chip-boton activo" id="mov-quitar-producto">Producto: ${escaparHtml(q)} <b>✕</b></button>` : '';
+}
+
 async function cargarMovimientos({ mas = false } = {}) {
   const m = M.jefe.movs;
-  if (m.cargando) return;
+  if (m.cargando) {
+    // Cambiaron un filtro (o escanearon un producto) mientras cargaba: al terminar se pide otra vez con lo nuevo
+    if (!mas) m.otraVez = true;
+    pintarChipProducto();
+    return;
+  }
   m.cargando = true;
+  m.otraVez = false;
   const { desde, hasta } = rangoMovimientos();
   const parametros = new URLSearchParams({ desde, hasta, desde_fila: mas ? m.siguiente : 0 });
   if ($('mov-sucursal').value) parametros.set('sucursal_id', $('mov-sucursal').value);
   if ($('mov-tipo').value) parametros.set('tipo', $('mov-tipo').value);
   if (m.q) parametros.set('q', m.q);
   if (!mas) $('mov-lista').innerHTML = '<li class="m-sin-datos">Cargando…</li>';
-  $('mov-producto').innerHTML = m.q ? `<button class="m-chip-boton activo" id="mov-quitar-producto">Producto: ${escaparHtml(m.q)} <b>✕</b></button>` : '';
+  pintarChipProducto();
   try {
     const r = await api(`/api/movimientos?${parametros}`);
+    if (m.otraVez) return; // ya son otros filtros: esta respuesta no sirve (abajo se pide otra vez)
     m.lista = mas ? [...m.lista, ...r.movimientos] : r.movimientos;
     m.siguiente = r.siguiente;
     m.hayMas = r.hay_mas;
@@ -220,9 +234,10 @@ async function cargarMovimientos({ mas = false } = {}) {
       || '<li class="m-sin-datos">No hay movimientos con estos filtros. Escanea o escribe un producto para ver solo los suyos.</li>';
     $('mov-mas').hidden = !m.hayMas;
   } catch (error) {
-    $('mov-lista').innerHTML = `<li class="m-sin-datos">${escaparHtml(error.message)}</li>`;
+    if (!m.otraVez) $('mov-lista').innerHTML = `<li class="m-sin-datos">${escaparHtml(error.message)}</li>`;
   } finally {
     m.cargando = false;
+    if (m.otraVez) cargarMovimientos();
   }
 }
 
@@ -319,7 +334,7 @@ function pintarConteoJefe() {
   const c = M.jefe.conteo;
   const caja = $('mas-contenido');
   $('mas-titulo').textContent = `${c.sucursal} · ${c.titulo || 'Inventario'}`;
-  $('mas-subtitulo').textContent = `${fechaDia(`${c.fecha} 12:00:00`)} · ${c.contados} de ${c.productos} contados · ${c.exactitud ?? 0}% cuadró${c.terminador ? ` · terminó ${c.terminador}` : ''}`;
+  $('mas-subtitulo').textContent = `${fechaDia(`${c.fecha} 12:00:00`)} · ${c.contados} de ${c.productos} contados · ${c.contados ? `${c.exactitud ?? 0}% cuadró` : 'nadie lo contó'}${c.terminador ? ` · terminó ${c.terminador}` : ''}`;
   const diferencias = c.renglones.filter((r) => r.contado != null && r.estado !== 'cuadra');
   const cuadran = c.renglones.filter((r) => r.estado === 'cuadra');
   const sinContar = c.renglones.filter((r) => r.contado == null);

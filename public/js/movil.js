@@ -139,7 +139,7 @@ async function pedirAlServidor(ruta, opciones = {}) {
   if (NUBE) {
     if (!M.token) {
       mostrarVincular();
-      throw new Error('Este celular no está vinculado');
+      throw Object.assign(new Error('Este celular no está vinculado'), { sesion: true });
     }
     cabeceras.Authorization = `Bearer ${M.token}`;
   }
@@ -178,12 +178,13 @@ async function pedirAlServidor(ruta, opciones = {}) {
     } else {
       location.href = `/login.html?volver=/movil.html${datos.codigo === 'CUENTA_CAMBIO' ? '&motivo=cuenta' : ''}`;
     }
-    throw new Error('Sesión expirada');
+    throw Object.assign(new Error('Sesión expirada'), { sesion: true });
   }
   if (!r.ok) {
     const error = new Error(datos.error || 'Error del servidor');
     error.status = r.status;
     error.codigo = datos.codigo;
+    error.datos = datos;
     // Contestó algo del camino (la nube o la red), no el sistema: lo que se mandó pudo haberse hecho
     error.sinSaber = !datos.error || datos.codigo === 'EN_PROCESO';
     throw error;
@@ -1184,11 +1185,17 @@ $('rec-vaciar').addEventListener('click', async () => {
 async function agregarConteo(producto, cantidad) {
   let renglon = M.conteo.renglones.find((r) => r.producto_id === producto.id);
   if (!renglon) {
-    // La existencia del sistema se toma al momento de empezar a contar ese producto
-    let fresco = producto;
+    // La existencia del sistema se toma al momento de empezar a contar ese producto. Si no se puede leer (mala
+    // señal), no se agrega: con la que se leyó hace rato el ajuste quedaría mal.
+    let fresco;
     try {
       fresco = (producto.codigo_barras && await productoPorCodigo(producto.codigo_barras, { fresco: true })) || await productoPorId(producto.id);
-    } catch { /* se usa lo que ya se tenía */ }
+    } catch (error) {
+      const texto = `No se agregó "${producto.descripcion}": no se pudo leer cuántas hay en el sistema (${String(error.message || '').replace(/\.$/, '')}). Vuelve a escanearlo.`;
+      if (Escaner.abierto()) Escaner.informar(escaparHtml(texto), { error: true });
+      else aviso(texto, 'error', 8000);
+      return null;
+    }
     renglon = M.conteo.renglones.find((r) => r.producto_id === producto.id);
     if (!renglon) {
       if (!fresco.usa_inventario) {
@@ -1335,7 +1342,21 @@ function guardarCotizacion() {
   try { localStorage.setItem(claveCotizacion(), JSON.stringify(M.cotizacion)); } catch { /* sin almacenamiento */ }
 }
 
-const renglonesCotizados = () => M.cotizacion.renglones.map((r) => ({ producto_id: r.producto_id, cantidad: r.cantidad, precio_unitario: r.precio }));
+// precio_lista: el que se veía al agregarlo; si ya cambió, la función no la manda y aquí se ponen los de hoy
+const renglonesCotizados = () => M.cotizacion.renglones.map((r) => ({ producto_id: r.producto_id, cantidad: r.cantidad, precio_unitario: r.precio, precio_lista: r.precio_lista }));
+
+// La función contestó que cambiaron precios de lista: se ponen los de hoy (y el precio cotizado también, si era el
+// de lista) y se marcan para revisarlos antes de volver a enviar
+function ponerPreciosDeHoyCotizacion(cambiaron) {
+  for (const c of cambiaron || []) {
+    const r = M.cotizacion.renglones.find((x) => x.producto_id === Number(c.producto_id));
+    if (!r) continue;
+    if (Math.abs(r.precio - r.precio_lista) <= 0.004) r.precio = r2(c.ahora);
+    r.precio_lista = r2(c.ahora);
+  }
+  guardarCotizacion();
+  pintarCotizacion();
+}
 
 // La sucursal y el usuario a los que se manda se quedan elegidos
 function vaciarCotizacion() {
@@ -1505,7 +1526,8 @@ $('cot-enviar').addEventListener('click', async () => {
     });
     aviso(`Cotización folio ${c.folio} enviada a ${c.destino}`, 'exito');
   } catch (error) {
-    aviso(error.message, 'error');
+    if (error.codigo === 'PRECIOS_CAMBIARON') ponerPreciosDeHoyCotizacion(error.datos && error.datos.cambiaron);
+    aviso(error.message, 'error', 8000);
   } finally {
     boton.disabled = M.cotizacion.renglones.length === 0;
   }
@@ -1840,7 +1862,7 @@ $('apo-terminar').addEventListener('click', () => {
         <span class="m-palomita"><svg class="icono"><use href="#i-check"/></svg></span>
         <h3>Apoyo completo</h3>
         <p>Llegó todo lo que mandó ${escaparHtml(rev.apoyo.origen)}: <b>${cantidadTexto(d.piezas)} pieza(s)</b> de <b>${rev.apoyo.renglones.length} producto(s)</b>.
-          Al recibirlo se suman al inventario de <b>${escaparHtml(nombreSucursal())}</b> y el apoyo queda cerrado.</p>
+          Al recibirlo se suman al inventario de <b>${escaparHtml(rev.apoyo.destino || nombreSucursal())}</b> y el apoyo queda cerrado.</p>
       </div>
       <div class="m-botones">
         <button class="m-boton secundario" data-r="no">Seguir revisando</button>
@@ -2005,8 +2027,14 @@ async function manejarEscaneo(codigo) {
   }
   let producto;
   try {
-    producto = await productoPorCodigo(codigo, { fresco: M.vista === 'consultar' });
+    producto = await productoPorCodigo(codigo, { fresco: M.vista === 'consultar' || M.vista === 'cotizar' });
   } catch (error) {
+    if (M.vista === 'consultar') {
+      // En Consultar la cámara se cierra después de cada lectura: el mensaje va afuera, donde se alcanza a leer
+      Escaner.sonar('error');
+      setTimeout(() => aviso(error.message, 'error', 8000), 50);
+      return false;
+    }
     Escaner.informar(escaparHtml(error.message), { error: true });
     return true;
   }
@@ -2202,19 +2230,64 @@ function guardarPerfil() {
 }
 
 let revisionesIniciadas = false;
+// ---------- Versiones nuevas de la app ----------
+// Al publicar una versión nueva, el celular la baja solo, pero la página que ya estaba abierta seguía con la de
+// antes hasta cerrar la app por completo. Ahora, al volver a la app se busca si hay una nueva y, cuando toma el
+// control, se recarga si no hay nada a medias; si lo hay, se avisa y se actualiza al tocar el aviso.
+let versionNueva = false;
+const appOcupada = () => !$('m-fondo-hoja').hidden || Escaner.abierto() || Boolean(M.revision)
+  || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement && document.activeElement.tagName);
+
+function actualizarSiSePuede() {
+  if (!versionNueva) return;
+  if (!appOcupada()) {
+    location.reload();
+    return;
+  }
+  aviso('Hay una versión nueva de la app: toca aquí para actualizar', 'exito', 600000);
+  $('m-aviso').addEventListener('click', () => location.reload(), { once: true });
+}
+
+function prepararActualizaciones() {
+  const yaHabia = Boolean(navigator.serviceWorker.controller); // la primera instalación no es una versión nueva
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!yaHabia || versionNueva) return;
+    versionNueva = true;
+    actualizarSiSePuede();
+  });
+  navigator.serviceWorker.register('sw.js').then((registro) => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (versionNueva) actualizarSiSePuede();
+      else registro.update().catch(() => {});
+    });
+  }).catch(() => {});
+}
+
+// La app no pudo abrir (la central contestó con una falla y no hay un perfil guardado): se dice y se reintenta sola
+function mostrarFallaAlAbrir(error) {
+  $('consulta-resultado').innerHTML = `<div class="m-no-encontrados">No se pudo abrir la app: ${escaparHtml(String(error.message || 'falla de la central').replace(/\.$/, ''))}.
+    Se vuelve a intentar sola en unos segundos.</div>
+    <button class="m-boton principal" id="m-reintentar" type="button">Intentar de nuevo</button>`;
+  $('m-reintentar').addEventListener('click', () => location.reload());
+  setTimeout(() => location.reload(), 20000);
+}
+
 async function iniciar() {
   let sinInternet = false;
   try {
     M.usuario = await api('/api/auth/yo');
   } catch (error) {
-    // En la nube, sin internet se arranca con el último perfil conocido (cada consulta avisa que no hay conexión)
-    const guardado = NUBE && error.sinConexion ? leerPerfilGuardado() : null;
+    if (error.sesion) return; // sin sesión: api() ya mostró el inicio de sesión o la pantalla para vincular
+    // En la nube, sin internet (o si la central contestó con una falla, como un 502 o 503) se arranca con el último
+    // perfil conocido y se vuelve a intentar solo (cada consulta avisa lo que pasa)
+    const guardado = NUBE ? leerPerfilGuardado() : null;
     if (!guardado) {
       if (NUBE && M.token && error.sinConexion) {
         mostrarVincular({ error: `${error.message} Se necesita internet para abrir la app.` });
         window.addEventListener('online', () => location.reload(), { once: true });
-      }
-      return; // sin sesión: api() ya mostró el inicio de sesión o la pantalla para vincular
+      } else mostrarFallaAlAbrir(error);
+      return;
     }
     sinInternet = true;
     M.usuario = guardado.usuario;
@@ -2238,7 +2311,7 @@ async function iniciar() {
         if (ocupada) aviso('Volvió la conexión', 'exito');
         else mostrarVista(M.vista);
       } catch (e) {
-        if (e.sinConexion) setTimeout(reconectar, 20000);
+        if (!e.sesion) setTimeout(reconectar, 20000);
       }
     };
     window.addEventListener('online', () => reconectar(), { once: true });
@@ -2512,7 +2585,7 @@ window.addEventListener('hashchange', () => {
 
 async function arrancar() {
   if (!NUBE) return iniciar();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) prepararActualizaciones();
   pintarConexion();
   M.token = leerSesion();
   const codigo = codigoEnDireccion();
@@ -2530,4 +2603,7 @@ async function arrancar() {
   return iniciar();
 }
 
-arrancar();
+// Después de leer todos los archivos de la app (movil-conteo.js y movil-jefe.js vienen después de este): sin internet
+// la respuesta llegaba a veces antes que ellos y el inicio del jefe fallaba
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => arrancar(), { once: true });
+else arrancar();

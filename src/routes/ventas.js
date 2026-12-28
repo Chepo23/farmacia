@@ -291,7 +291,11 @@ router.post('/', manejar(async (req, res) => {
       && (conF11 || (producto.cantidad_mayoreo > 0 && totalProducto >= producto.cantidad_mayoreo));
     let precio = aplicaMayoreo ? producto.precio_mayoreo : producto.precio_venta;
     const cotizado = cotizacion && cotizacion.vigente ? cotizacion.precios.get(producto.id) : null;
-    if (cotizado && totalProducto <= cotizado.cantidad + 1e-9) precio = Math.min(precio, cotizado.precio);
+    let deCotizacion = false;
+    if (cotizado && totalProducto <= cotizado.cantidad + 1e-9 && cotizado.precio < precio - 0.004) {
+      precio = cotizado.precio;
+      deCotizacion = true;
+    }
     const manual = conPrecioManual(p);
     const normal = precio;
     if (manual) {
@@ -313,6 +317,7 @@ router.post('/', manejar(async (req, res) => {
       prestamo,
       en_cero: p.en_cero === true,
       precio_manual: manual ? 1 : 0,
+      cotizado: deCotizacion && !manual ? 1 : 0,
       descuento: manual && normal > 0 ? redondear((normal - precio) * cantidad) : 0,
       cambio_precio: manual ? { normal: redondear(normal), cobrado: precio, unidad: 'pieza' } : null,
     });
@@ -465,8 +470,8 @@ router.post('/', manejar(async (req, res) => {
         ).lastInsertRowid;
       const insDetalle = db.prepare(
         `INSERT INTO venta_detalle (venta_id, producto_id, descripcion, cantidad, precio_unitario, costo_unitario,
-           importe, descuenta_inventario, precio_lista, coctel, coctel_grupo, cajas, precio_manual, descuento, prestamo_detalle_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           importe, descuenta_inventario, precio_lista, coctel, coctel_grupo, cajas, precio_manual, descuento, prestamo_detalle_id, cotizado)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const cobrarPrestamo = db.prepare(
         'UPDATE prestamo_detalle SET cobrado = cobrado + @cantidad WHERE id = @id AND cantidad - devuelto - cobrado >= @cantidad - 0.0005'
@@ -477,7 +482,7 @@ router.post('/', manejar(async (req, res) => {
       for (const r of renglones) {
         insDetalle.run(id, r.producto_id, r.descripcion, r.cantidad, r.precio_unitario, r.costo_unitario, r.importe,
           r.usa_inventario, r.precio_lista, r.coctel || '', r.coctel ? r.coctel_grupo : null, r.cajas ?? null, r.precio_manual || 0,
-          r.descuento || 0, r.prestamo ? r.prestamo.detalle_id : null);
+          r.descuento || 0, r.prestamo ? r.prestamo.detalle_id : null, r.cotizado || 0);
         if (r.prestamo) {
           if (!cobrarPrestamo.run({ id: r.prestamo.detalle_id, cantidad: r.cantidad }).changes) {
             throw new ErrorApp(`El préstamo P-${r.prestamo.folio} cambió (¿ya lo regresaron o lo cobraron?): vuelve a cargarlo`);

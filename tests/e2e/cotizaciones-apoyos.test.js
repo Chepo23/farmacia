@@ -56,6 +56,13 @@ test('cotizaciones del jefe cobradas en la sucursal (con la central)', async (t)
     assert.equal(vacia.status, 400);
     const precioMalo = await cotizar({ destino_sucursal_id: 2, renglones: [{ producto_id: 1, cantidad: 1, precio_unitario: -1 }] });
     assert.equal(precioMalo.status, 400);
+    // Armada con el precio de lista de antes (de ayer, una copia o la cámara con el producto de hace rato): no se manda
+    const vieja = await cotizar({ destino_sucursal_id: 2, renglones: [{ producto_id: 2, cantidad: 1, precio_unitario: 40, precio_lista: 40 }] });
+    assert.equal(vieja.status, 409, JSON.stringify(vieja.body));
+    assert.equal(vieja.body.codigo, 'PRECIOS_CAMBIARON');
+    assert.deepEqual(vieja.body.cambiaron, [{ producto_id: 2, descripcion: 'Vitamina C 1000 mg c/30', antes: 40, ahora: 42 }]);
+    assert.match(vieja.body.error, /Cambió el precio de "Vitamina C 1000 mg c\/30" \(\$40\.00 → \$42\.00\)/);
+    assert.equal(central.db.prepare('SELECT COUNT(*) AS n FROM cotizaciones').get().n, 0);
   });
 
   await t.test('el jefe arma la cotización en el celular: junta renglones y respeta su precio', async () => {
@@ -107,7 +114,8 @@ test('cotizaciones del jefe cobradas en la sucursal (con la central)', async (t)
     assert.equal(fila.vendida_por, 2);
     const ticket = await caja.get(`/api/ventas/${r.body.ventaId}`);
     assert.match(ticket.body.nota, /Cotización folio 1 · Juan Pérez/);
-    assert.deepEqual(ticket.body.partidas.map((p) => [p.producto_id, p.precio_unitario, p.precio_lista]), [[1, 22, 28], [2, 42, 42]]);
+    assert.deepEqual(ticket.body.partidas.map((p) => [p.producto_id, p.precio_unitario, p.precio_lista, p.cotizado]), [[1, 22, 28, 1], [2, 42, 42, 0]],
+      'en el ticket dice "precio cotizado" y no "mayoreo"');
     assert.equal(existencia(central.db, 1, 2), 7);
     const jefeVe = await nube.pedir('GET', `/api/cotizaciones/${primera.id}`, { token: jefe });
     assert.equal(jefeVe.body.estado, 'vendida');
@@ -333,7 +341,10 @@ test('cotizaciones y nota de recepción sin Supabase (una sola computadora)', as
   await t.test('cotizar, cobrar y no repetir', async () => {
     const noPuede = await cajero.post('/api/cotizaciones', { destino_sucursal_id: 1, renglones: [{ producto_id: alta.body.id, cantidad: 1 }] });
     assert.equal(noPuede.status, 403);
-    const c = await admin.post('/api/cotizaciones', { destino_sucursal_id: 1, cliente: 'Mostrador', renglones: [{ producto_id: alta.body.id, cantidad: 2, precio_unitario: 25 }] });
+    const vieja = await admin.post('/api/cotizaciones', { destino_sucursal_id: 1, renglones: [{ producto_id: alta.body.id, cantidad: 2, precio_unitario: 25, precio_lista: 30 }] });
+    assert.equal(vieja.status, 409, JSON.stringify(vieja.body));
+    assert.deepEqual(vieja.body.cambiaron.map((c) => [c.antes, c.ahora]), [[30, 28]]);
+    const c = await admin.post('/api/cotizaciones', { destino_sucursal_id: 1, cliente: 'Mostrador', renglones: [{ producto_id: alta.body.id, cantidad: 2, precio_unitario: 25, precio_lista: 28 }] });
     assert.equal(c.status, 200, JSON.stringify(c.body));
     assert.equal(c.body.folio, 1);
     assert.equal(c.body.total, 50);

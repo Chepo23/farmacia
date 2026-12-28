@@ -79,6 +79,7 @@ export const TIPOS_CAMBIO = {
   apertura_corregida: 'Apertura de caja corregida',
   efectivo_salida: 'Salida de efectivo',
   efectivo_entrada: 'Entrada de efectivo',
+  efectivo_quitado: 'Entrada o salida de efectivo quitada',
   apoyo_enviado: 'Apoyo enviado',
   apoyo_recibido: 'Apoyo recibido',
   apoyo_cancelado: 'Apoyo cancelado',
@@ -106,7 +107,7 @@ export const TIPOS_CAMBIO = {
 export const GRUPOS_CAMBIO = {
   productos: ['producto_alta', 'producto_cambio', 'producto_baja', 'departamento_baja'],
   usuarios: ['usuario_alta', 'usuario_cambio', 'usuario_baja', 'usuario_reactivado', 'sucursal_alta', 'sucursal_cambio', 'sucursal_baja'],
-  caja: ['venta_cancelada', 'corte', 'apertura_corregida', 'efectivo_salida', 'efectivo_entrada', 'precio_en_venta', 'venta_en_cero',
+  caja: ['venta_cancelada', 'corte', 'apertura_corregida', 'efectivo_salida', 'efectivo_entrada', 'efectivo_quitado', 'precio_en_venta', 'venta_en_cero',
     'venta_sin_existencia', 'devolucion', 'abono_cancelado', 'credito_cliente', 'gasto', 'gasto_cancelado'],
   apoyos: ['apoyo_enviado', 'apoyo_recibido', 'apoyo_cancelado', 'prestamo', 'prestamo_devuelto'],
   cotizaciones: ['cotizacion_creada', 'cotizacion_cancelada'],
@@ -1697,11 +1698,14 @@ export function crearSupervision({
     for (const s of resumirInventario(datos)) {
       const deLaSucursal = conteos.filter((c) => Number(c.sucursal_id) === s.sucursal_id);
       const deHoy = (turno) => deLaSucursal.find((c) => c.fecha === hoy && turnoDe(c) === turno) || null;
+      const { hora_tarde: horaTarde } = await configDe(s.sucursal_id);
       const turnos = {
         manana: resumen(deHoy('manana')),
         tarde: resumen(deHoy('tarde')),
         completo: resumen(deLaSucursal.find((c) => turnoDe(c) === 'completo' && c.estado === 'abierto')),
         en_lista: await cuantosEnLista(s.sucursal_id),
+        // El turno que va ahorita: si ya es la tarde y nadie contó la mañana, la mañana ya no se hizo
+        turno_ahora: horaDe() < horaTarde ? 'manana' : 'tarde',
       };
       sucursales.push({
         ...s,

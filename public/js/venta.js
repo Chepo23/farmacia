@@ -301,6 +301,9 @@ async function cerrarTicket(i) {
       titulo: `Cerrar ${nombreTicket(t)}`,
       mensaje: `Se borra esta venta sin cobrar (${articulosDe(t)} artículo(s), ${dinero(totalVenta(t))}).`,
       boton: 'Cerrar ticket',
+      // Como en F4: un Enter perdido (el del lector de códigos) no borra la venta
+      botonNo: 'No, dejarlo',
+      enfocarNo: true,
       peligro: true,
     });
     if (!cerrar) return;
@@ -409,7 +412,6 @@ async function restaurarTickets() {
       cotizacion: t.cotizacion ? { ...t.cotizacion, precios: new Map(t.cotizacion.precios || []) } : null,
     }))
     .filter((t) => !ticketVacio(t));
-  const actuales = Tickets.lista.filter((t) => !ticketVacio(t));
   ticketsListos = true;
   if (!recuperados.length) {
     pintarVenta();
@@ -425,9 +427,15 @@ async function restaurarTickets() {
       if (r.producto.comun && n > contadorComun) contadorComun = n;
     }
   }
-  Tickets.lista = [...recuperados, ...actuales].slice(0, MAX_TICKETS);
+  // Lo de ahora se junta después de la espera (con internet lento tarda): lo que el cajero escaneó mientras tanto
+  // se queda, también el ticket donde está escaneando aunque su producto todavía no llegue
+  const enCola = new Set(Capturas.cola.map((c) => c.ticket).filter(Boolean));
+  const actuales = Tickets.lista.filter((t) => !ticketVacio(t) || enCola.has(t));
+  Tickets.lista = [...recuperados.slice(0, Math.max(0, MAX_TICKETS - actuales.length)), ...actuales.slice(0, MAX_TICKETS)];
   if (!Tickets.lista.length) Tickets.lista.push(ticketNuevo());
-  Tickets.actual = Math.min(Math.max(Number(guardado.actual) || 0, 0), Tickets.lista.length - 1);
+  // Si ya está atendiendo a alguien, se sigue viendo ese ticket (no el de la vez pasada)
+  const usando = actuales.includes(Venta) ? Tickets.lista.indexOf(Venta) : -1;
+  Tickets.actual = usando >= 0 ? usando : Math.min(Math.max(Number(guardado.actual) || 0, 0), Tickets.lista.length - 1);
   Venta = Tickets.lista[Tickets.actual];
   pintarVenta();
   const pendientes = Tickets.lista.filter((t) => t.carrito.length).length;
@@ -2155,21 +2163,36 @@ async function abrirVentasDelDia() {
     pintarLista();
   }
 
+  // Qué se le regresa al cliente según cómo pagó (con tarjeta el dinero no está en la caja)
+  function queSeDevuelve(venta) {
+    if (venta.forma_pago === 'efectivo') return `Devuelve ${dinero(venta.total)} en efectivo al cliente.`;
+    if (venta.forma_pago === 'tarjeta') return 'El dinero no sale de la caja: el reembolso se hace en la terminal de la tarjeta.';
+    if (venta.forma_pago === 'mixto') {
+      return `Devuelve ${dinero(venta.pago_efectivo)} en efectivo; lo de la tarjeta (${dinero(venta.pago_tarjeta)}) se reembolsa en la terminal.`;
+    }
+    if (venta.forma_pago === 'credito') return 'No hay dinero que devolver.';
+    return 'Devuelve el dinero al cliente.';
+  }
+
   async function cancelarSeleccionada() {
     const venta = ventas.find((v) => v.id === ventaSeleccionada);
     if (!venta) return;
     const motivo = await pedirTexto({
       titulo: `Cancelar la venta folio ${venta.folio}`,
-      mensaje: `Se cancelará la venta por ${dinero(venta.total)}. La mercancía regresa al inventario${venta.forma_pago === 'credito' ? ' y se quita el cargo de la cuenta del cliente' : ''}. Devuelve el dinero al cliente.`,
+      mensaje: `Se cancelará la venta por ${dinero(venta.total)}. La mercancía regresa al inventario${venta.forma_pago === 'credito' ? ' y se quita el cargo de la cuenta del cliente' : ''}. ${queSeDevuelve(venta)}`,
       etiqueta: 'Motivo de la cancelación',
       boton: 'Sí, cancelar la venta',
     });
     if (motivo === null) return;
     try {
-      const { cotizacion } = await api(`/api/ventas/${venta.id}/cancelar`, { method: 'POST', body: { motivo } });
+      const { cotizacion, venta: cancelada } = await api(`/api/ventas/${venta.id}/cancelar`, { method: 'POST', body: { motivo } });
+      // A crédito, si ya había abonado, le queda dinero a su favor
+      const aFavor = cancelada && cancelada.saldo_cliente < -0.005
+        ? `. ${cancelada.cliente || 'El cliente'} queda con ${dinero(-cancelada.saldo_cliente)} a su favor (ya había abonado): si se los devuelves, que un administrador cancele ese abono en Clientes → Estado de cuenta, así salen de la caja en el corte`
+        : '';
       aviso(`Venta folio ${venta.folio} cancelada${cotizacion
         ? `. La cotización folio ${cotizacion.folio} ${cotizacion.disponible ? 'ya se puede' : 'se podrá'} volver a cobrar${cotizacion.disponible ? '' : ' cuando vuelva la conexión'}`
-        : ''}`, 'exito');
+        : ''}${aFavor}`, 'exito', aFavor ? 12000 : undefined);
       if (cotizacion) revisarCotizaciones();
       await cargarVentas();
       await mostrarDetalle(venta.id);

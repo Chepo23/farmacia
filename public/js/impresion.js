@@ -270,7 +270,7 @@ const Impresion = (() => {
       const antes = manual ? Number(p.precio_unitario) + (Number(p.descuento) || 0) / (Number(p.cantidad) || 1) : Number(p.precio_lista);
       const conMayoreo = p.precio_lista != null && antes > Number(p.precio_unitario) + 0.001;
       const detalle = Number(p.cantidad) !== 1 || conMayoreo
-        ? `<tr class="t-precio"><td></td><td colspan="2">${cantidad(p.cantidad)} x ${dinero(p.precio_unitario)}${conMayoreo ? ` (${manual ? 'precio especial' : 'mayoreo'}, antes ${dinero(antes)})` : ''}</td></tr>`
+        ? `<tr class="t-precio"><td></td><td colspan="2">${cantidad(p.cantidad)} x ${dinero(p.precio_unitario)}${conMayoreo ? ` (${manual ? 'precio especial' : Number(p.cotizado) === 1 ? 'precio cotizado' : 'mayoreo'}, antes ${dinero(antes)})` : ''}</td></tr>`
         : '';
       filas.push(`<tr><td class="t-cant">${cantidad(p.cantidad)}</td><td>${escaparHtml(p.descripcion)}</td><td class="num">${dinero(p.importe)}</td></tr>${detalle}`);
     }
