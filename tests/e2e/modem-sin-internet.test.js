@@ -10,6 +10,7 @@ const { iniciarServidor, cliente } = require('../helpers/servidor');
 const { crearDirTemporal, borrarDir, esperar } = require('../helpers/temporal');
 
 const CODIGO = '7501000000017';
+const INICIAL = 1000; // piezas al empezar: de sobra para todas las ventas de la prueba, aunque la computadora sea rápida
 const LECTURA_MS = 700; // lo más que espera lo que se consulta con el cliente enfrente
 const CONSULTA_MS = 2500; // lo que espera todo lo demás
 const CAIDA_MS = 900; // cada cuánto se pregunta si ya contesta
@@ -32,7 +33,7 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
   let pc = await iniciarServidor({ nombre: 'norte', centralUrl: central.url, dbPath, envExtra });
   t.after(async () => { await pc.cerrar(); await cerrarTodo(); await borrarDir(dir); });
   central.db.prepare("INSERT INTO productos (id, codigo_barras, descripcion, precio_costo, precio_venta) VALUES (1, ?, 'Paracetamol 500 mg', 8, 25)").run(CODIGO);
-  central.db.prepare('INSERT INTO inventario (producto_id, sucursal_id, existencia) VALUES (1, 2, 50)').run();
+  central.db.prepare('INSERT INTO inventario (producto_id, sucursal_id, existencia) VALUES (1, 2, ?)').run(INICIAL);
   const stock = () => central.db.prepare('SELECT existencia FROM inventario WHERE producto_id = 1 AND sucursal_id = 2').get().existencia;
 
   const caja = cliente(pc.base);
@@ -42,7 +43,7 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
   const escanear = () => caja.get(`/api/productos/codigo/${CODIGO}`);
   const vender = () => caja.post('/api/ventas', { partidas: [{ producto_id: 1, cantidad: 1 }], forma_pago: 'efectivo', pago: 25 });
   const situacion = async () => (await caja.get('/api/productos/sincronizacion')).body;
-  assert.equal((await escanear()).body.existencia_local, 50);
+  assert.equal((await escanear()).body.existencia_local, INICIAL);
   let vendidas = 0;
 
   await t.test('la primera venta espera un momento, no los 8 segundos', async () => {
@@ -93,7 +94,7 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
     const { ms } = await cronometrar(() => otra.login('cajero2', '1234'));
     assert.ok(ms < LECTURA_MS + 700, `tardó ${ms} ms`);
     const escaneo = await cronometrar(() => otra.get(`/api/productos/codigo/${CODIGO}`));
-    assert.equal(escaneo.r.body.existencia_local, 50 - vendidas);
+    assert.equal(escaneo.r.body.existencia_local, INICIAL - vendidas);
     assert.ok(escaneo.ms < LECTURA_MS, `tardó ${escaneo.ms} ms`);
     Object.assign(caja, otra);
     for (const pagina of ['/', '/login.html']) {
@@ -118,7 +119,7 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
       estado = await situacion();
     }
     assert.equal(estado.pendientes, 0);
-    assert.equal(stock(), 50 - vendidas);
-    assert.equal((await caja.get(`/api/productos/codigo/${CODIGO}`)).body.existencia_local, 50 - vendidas);
+    assert.equal(stock(), INICIAL - vendidas);
+    assert.equal((await caja.get(`/api/productos/codigo/${CODIGO}`)).body.existencia_local, INICIAL - vendidas);
   });
 });
