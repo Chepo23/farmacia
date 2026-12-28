@@ -160,6 +160,12 @@ router.get('/ventas', manejar(async (req, res) => {
   });
 }));
 
+// Las mismas reglas que ve el jefe (supabase/functions/movil/supervision.mjs), para que los números coincidan:
+// agotado = en 0; en negativo = menos de 0; bajo mínimo = tiene algo pero no más que su mínimo.
+const AGOTADO = 'ABS(i.existencia) < 0.005';
+const NEGATIVO = 'i.existencia < -0.005';
+const BAJO_MINIMO = 'i.minimo > 0 AND i.existencia > 0.005 AND i.existencia <= i.minimo + 0.005';
+
 router.get('/inventario', manejar(async (req, res) => {
   const sucursalId = sucursalDelReporte(req);
   const fuente = await inventario.asegurarCopiaFresca({ maxEdadMs: 15000 });
@@ -168,10 +174,11 @@ router.get('/inventario', manejar(async (req, res) => {
 
   const resumen = db
     .prepare(
-      `SELECT COUNT(DISTINCT i.producto_id) AS productos_totales,
-              COALESCE(SUM(i.existencia), 0) AS unidades_totales,
-              COALESCE(SUM(CASE WHEN i.existencia <= i.minimo AND i.minimo > 0 THEN 1 ELSE 0 END), 0) AS bajo_minimo,
-              COALESCE(SUM(CASE WHEN i.existencia <= 0 THEN 1 ELSE 0 END), 0) AS agotados,
+      `SELECT COUNT(DISTINCT CASE WHEN i.existencia > 0.005 THEN i.producto_id END) AS productos_totales,
+              COALESCE(SUM(MAX(i.existencia, 0)), 0) AS unidades_totales,
+              COALESCE(SUM(CASE WHEN ${BAJO_MINIMO} THEN 1 ELSE 0 END), 0) AS bajo_minimo,
+              COALESCE(SUM(CASE WHEN ${AGOTADO} THEN 1 ELSE 0 END), 0) AS agotados,
+              COALESCE(SUM(CASE WHEN ${NEGATIVO} THEN 1 ELSE 0 END), 0) AS negativos,
               COALESCE(SUM(CASE WHEN i.existencia > 0 THEN i.existencia * p.precio_costo ELSE 0 END), 0) AS valor_costo,
               COALESCE(SUM(CASE WHEN i.existencia > 0 THEN i.existencia * p.precio_venta ELSE 0 END), 0) AS valor_venta
        FROM inventario i
@@ -184,10 +191,11 @@ router.get('/inventario', manejar(async (req, res) => {
   const porSucursal = db
     .prepare(
       `SELECT s.nombre AS sucursal,
-              COUNT(i.producto_id) AS productos,
-              COALESCE(SUM(i.existencia), 0) AS unidades,
-              COALESCE(SUM(CASE WHEN i.existencia <= i.minimo AND i.minimo > 0 THEN 1 ELSE 0 END), 0) AS bajo_minimo,
-              COALESCE(SUM(CASE WHEN i.existencia <= 0 THEN 1 ELSE 0 END), 0) AS agotados,
+              COUNT(CASE WHEN i.existencia > 0.005 THEN 1 END) AS productos,
+              COALESCE(SUM(MAX(i.existencia, 0)), 0) AS unidades,
+              COALESCE(SUM(CASE WHEN ${BAJO_MINIMO} THEN 1 ELSE 0 END), 0) AS bajo_minimo,
+              COALESCE(SUM(CASE WHEN ${AGOTADO} THEN 1 ELSE 0 END), 0) AS agotados,
+              COALESCE(SUM(CASE WHEN ${NEGATIVO} THEN 1 ELSE 0 END), 0) AS negativos,
               COALESCE(SUM(CASE WHEN i.existencia > 0 THEN i.existencia * p.precio_costo ELSE 0 END), 0) AS valor_costo,
               COALESCE(SUM(CASE WHEN i.existencia > 0 THEN i.existencia * p.precio_venta ELSE 0 END), 0) AS valor_venta
        FROM sucursales s
@@ -218,6 +226,7 @@ router.get('/inventario', manejar(async (req, res) => {
     total_unidades: Number(resumen.unidades_totales || 0),
     bajo_minimo: Number(resumen.bajo_minimo || 0),
     agotados: Number(resumen.agotados || 0),
+    negativos: Number(resumen.negativos || 0),
     valor_costo: redondear(resumen.valor_costo),
     valor_venta: redondear(resumen.valor_venta),
     por_sucursal: porSucursal.map((s) => ({ ...s, valor_costo: redondear(s.valor_costo), valor_venta: redondear(s.valor_venta) })),

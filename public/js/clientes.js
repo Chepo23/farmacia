@@ -54,6 +54,7 @@ function formularioCliente(c = {}) {
       <button class="boton exito" id="cli-guardar">Guardar</button>
     </div>
   `);
+  protegerModal(modal);
   modal.querySelector('#cli-cancelar').addEventListener('click', cerrarModal);
   modal.querySelector('#cli-guardar').addEventListener('click', async () => {
     const errorEl = modal.querySelector('#cli-error');
@@ -263,6 +264,7 @@ function nuevoPrestamo(cliente) {
       <button class="boton exito" id="pre-prestar">Prestar (sale del inventario)</button>
     </div>
   `);
+  protegerModal(modal);
   modal.classList.add('grande');
   const errorEl = modal.querySelector('#pre-error');
   const mostrarError = (texto) => { errorEl.textContent = texto; errorEl.hidden = !texto; };

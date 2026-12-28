@@ -11,6 +11,7 @@ const { requiereAdmin, cerrarSesiones } = require('../auth');
 const bitacora = require('../bitacora');
 const { altaUnica } = require('../altas');
 const { modoCentral, centralDisponible, consultar, leer, sb, manejar, ErrorApp } = require('../central');
+const traspasos = require('../traspasos');
 
 const router = express.Router();
 
@@ -139,6 +140,26 @@ router.delete('/sucursales/:id', requiereAdmin, manejar(async (req, res) => {
   if (sucursal.es_central) return res.status(400).json({ error: 'La sucursal central no se puede dar de baja' });
   if (sucursalId === Number(req.usuario.sucursal_id)) return res.status(400).json({ error: 'No puedes dar de baja tu propia sucursal' });
 
+  // Lo que está en camino con esa farmacia: dada de baja, ya nadie lo podría recibir ni cancelar
+  await traspasos.traerApoyos({ sucursalId });
+  await traspasos.traerPedidos({ sucursalId });
+  const apoyos = db.prepare(
+    `SELECT a.folio, o.nombre AS origen, d.nombre AS destino FROM apoyos a
+     JOIN sucursales o ON o.id = a.origen_id JOIN sucursales d ON d.id = a.destino_id
+     WHERE a.estado = 'enviado' AND (a.origen_id = ? OR a.destino_id = ?) ORDER BY a.id`
+  ).all(sucursalId, sucursalId);
+  const pedidos = db.prepare("SELECT folio FROM pedidos WHERE sucursal_id = ? AND estado = 'enviado' ORDER BY id").all(sucursalId);
+  if (apoyos.length || pedidos.length) {
+    const partes = [
+      ...apoyos.map((a) => `el apoyo folio ${a.folio} de ${a.origen} a ${a.destino}`),
+      ...pedidos.map((p) => `su pedido folio ${p.folio} a la central`),
+    ];
+    return res.status(409).json({
+      error: `${sucursal.nombre} tiene en camino ${partes.join(', ')}. Recíbelo o cancélalo antes de darla de baja: después ya nadie podría hacerlo.`,
+      codigo: 'SUCURSAL_CON_PENDIENTES', apoyos, pedidos,
+    });
+  }
+
   if (modoCentral()) {
     await consultar(sb().from('sucursales').update({ activa: false, updated_at: new Date().toISOString() }).eq('id', sucursalId));
     await consultar(sb().from('usuarios_central').update({ activo: false }).eq('sucursal_id', sucursalId));
@@ -156,6 +177,7 @@ router.delete('/sucursales/:id', requiereAdmin, manejar(async (req, res) => {
 }));
 
 router.get('/usuarios', requiereAdmin, manejar(async (req, res) => {
+  const bajas = req.query.bajas === '1';
   if (modoCentral()) {
     // select('*'): así funciona aunque la central todavía no tenga la columna "jefe"
     const [{ data: usuarios }, { data: sucursales }] = await Promise.all([
@@ -167,15 +189,16 @@ router.get('/usuarios', requiereAdmin, manejar(async (req, res) => {
       for (const u of usuarios || []) guardarUsuarioLocal(u);
     })();
     const nombres = new Map((sucursales || []).map((s) => [Number(s.id), s.nombre]));
-    return res.json((usuarios || []).filter((u) => u.activo !== false).map((u) => ({
+    // ?bajas=1: también los dados de baja (para reactivarlos)
+    return res.json((usuarios || []).filter((u) => bajas || u.activo !== false).map((u) => ({
       id: u.id, nombre: u.nombre, usuario: u.usuario, rol: u.rol, jefe: esJefe(u) ? 1 : 0, sucursal_id: u.sucursal_id,
-      sucursal: nombres.get(Number(u.sucursal_id)) || '',
+      sucursal: nombres.get(Number(u.sucursal_id)) || '', activo: u.activo === false ? 0 : 1,
     })));
   }
   res.json(db.prepare(
-    `SELECT u.id, u.nombre, u.usuario, u.rol, u.jefe, u.sucursal_id, s.nombre AS sucursal
-     FROM usuarios u JOIN sucursales s ON s.id = u.sucursal_id WHERE u.activo = 1 ORDER BY u.id`
-  ).all());
+    `SELECT u.id, u.nombre, REPLACE(u.usuario, '#' || u.id, '') AS usuario, u.rol, u.jefe, u.sucursal_id, s.nombre AS sucursal, u.activo
+     FROM usuarios u JOIN sucursales s ON s.id = u.sucursal_id WHERE u.activo = 1 OR ? ORDER BY u.id`
+  ).all(bajas ? 1 : 0));
 }));
 
 function validarUsuario(body, { nuevo }) {
@@ -232,6 +255,15 @@ async function hayJefeActivo() {
   return Boolean(db.prepare('SELECT 1 FROM usuarios WHERE jefe = 1 AND activo = 1 LIMIT 1').get());
 }
 
+// La cuenta dada de baja con ese nombre de usuario, si la hay
+async function usuarioDadoDeBaja(usuario) {
+  if (modoCentral()) {
+    const { data } = await consultar(sb().from('usuarios_central').select('id,nombre,activo').eq('usuario', usuario).limit(1));
+    return data && data[0] && data[0].activo === false ? data[0] : null;
+  }
+  return db.prepare("SELECT id, nombre FROM usuarios WHERE activo = 0 AND (usuario = ? OR usuario = ? || '#' || id) LIMIT 1").get(usuario, usuario) || null;
+}
+
 // Cómo está hoy la cuenta (en la central si la hay: es la que manda)
 async function usuarioActual(id) {
   if (modoCentral()) {
@@ -246,6 +278,13 @@ router.post('/usuarios', requiereAdmin, manejar(async (req, res) => {
   if (datos.error) return res.status(400).json({ error: datos.error });
   if (datos.jefe && !esJefe(req.usuario) && await hayJefeActivo()) {
     return res.status(403).json({ error: 'Solo un jefe puede crear otra cuenta de jefe' });
+  }
+  const deBaja = await usuarioDadoDeBaja(datos.usuario);
+  if (deBaja) {
+    return res.status(409).json({
+      error: `El usuario "${datos.usuario}" (${deBaja.nombre}) está dado de baja: reactívalo para que conserve su historial`,
+      codigo: 'USUARIO_DADO_DE_BAJA', id: Number(deBaja.id), nombre: deBaja.nombre,
+    });
   }
   const passwordHash = hashPassword(datos.password);
   let id;
@@ -341,6 +380,61 @@ router.put('/usuarios/:id', requiereAdmin, manejar(async (req, res) => {
     });
   }
   res.json({ ok: true });
+}));
+
+// Vuelve a dejar entrar a un empleado dado de baja, con su mismo id (conserva su historial). Lo que se capturó al
+// reactivarlo (nombre, rol, sucursal, contraseña nueva) se aplica; la contraseña vacía deja la anterior.
+router.post('/usuarios/:id/reactivar', requiereAdmin, manejar(async (req, res) => {
+  const id = Number(req.params.id);
+  let fila;
+  if (modoCentral()) {
+    const { data } = await consultar(sb().from('usuarios_central').select('*').eq('id', id).limit(1));
+    fila = data && data[0];
+  } else {
+    fila = db.prepare("SELECT id, nombre, REPLACE(usuario, '#' || id, '') AS usuario, rol, sucursal_id, jefe, activo FROM usuarios WHERE id = ?").get(id);
+  }
+  if (!fila) return res.status(404).json({ error: 'Usuario no encontrado' });
+  if (fila.activo !== false && fila.activo !== 0) return res.status(400).json({ error: 'Ese usuario ya está activo' });
+  const datos = validarUsuario({
+    nombre: fila.nombre, usuario: fila.usuario, rol: esJefe(fila) ? 'jefe' : fila.rol, sucursal_id: fila.sucursal_id, ...(req.body || {}),
+  }, { nuevo: false });
+  if (datos.error) {
+    return res.status(400).json({ error: datos.error === 'Sucursal no válida' ? 'Su sucursal está dada de baja: elige otra' : datos.error });
+  }
+  if ((datos.jefe || esJefe(fila)) && !esJefe(req.usuario) && await hayJefeActivo()) {
+    return res.status(403).json({ error: 'Solo un jefe puede reactivar una cuenta de jefe' });
+  }
+  const cambios = { nombre: datos.nombre, usuario: datos.usuario, rol: datos.rol, sucursal_id: datos.sucursal_id, jefe: Boolean(datos.jefe) };
+  if (datos.password) cambios.password_hash = hashPassword(datos.password);
+  try {
+    if (modoCentral()) {
+      const { data } = await guardarEnCentral(
+        (cuenta) => sb().from('usuarios_central').update({ ...cuenta, activo: true, updated_at: new Date().toISOString() }).eq('id', id).select(),
+        cambios
+      );
+      if (!data || !data.length) return res.status(404).json({ error: 'Usuario no encontrado' });
+      guardarUsuarioLocal(data[0]);
+    } else {
+      if (db.prepare('SELECT 1 FROM usuarios WHERE usuario = ? AND id <> ? AND activo = 1').get(datos.usuario, id)) {
+        return res.status(400).json({ error: 'Ese nombre de usuario ya existe' });
+      }
+      db.prepare('UPDATE usuarios SET usuario = usuario || \'#\' || id WHERE usuario = ? AND id <> ?').run(datos.usuario, id);
+      db.prepare(
+        `UPDATE usuarios SET nombre = @nombre, usuario = @usuario, rol = @rol, sucursal_id = @sucursal_id, jefe = @jefe, activo = 1,
+           password_hash = COALESCE(@password_hash, password_hash) WHERE id = @id`
+      ).run({ ...cambios, jefe: datos.jefe, password_hash: cambios.password_hash || null, id });
+    }
+  } catch (error) {
+    if (errorUsuarioDuplicado(error)) return res.status(400).json({ error: 'Ese nombre de usuario ya existe' });
+    throw error;
+  }
+  bitacora.registrar({
+    usuario: req.usuario, sucursal_id: datos.sucursal_id, tipo: 'usuario_reactivado',
+    descripcion: `${datos.nombre} (${datos.usuario}), ${nombreRol(datos)} de ${nombreSucursal(datos.sucursal_id)}`,
+    detalle: { usuario_id: id, usuario: datos.usuario, rol: nombreRol(datos), sucursal_id: datos.sucursal_id },
+    alerta: Boolean(datos.jefe),
+  });
+  res.json({ ok: true, id });
 }));
 
 // Baja lógica: el usuario ya no puede entrar, pero sus ventas y movimientos conservan su nombre

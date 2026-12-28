@@ -31,7 +31,7 @@ test('inyecciones: venta por caja y cócteles', async (t) => {
   await t.test('la central da de alta las ampolletas, la caja y los cócteles', async () => {
     const alta = async (datos, existencia = 10) => {
       const r = await admin.post('/api/productos', {
-        departamento: 'Analgésicos', precio_costo: 10, sucursal_id: 2, existencia_inicial: existencia, ...datos,
+        departamento: 'Analgésicos', precio_costo: 10, sucursal_id: 2, existencia_inicial: existencia, confirmar_precio: true, ...datos,
       });
       assert.equal(r.status, 200, JSON.stringify(r.body));
       return r.body.id;

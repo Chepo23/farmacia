@@ -374,7 +374,7 @@ button { cursor: pointer; }
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 18px;
-  overflow: hidden;
+  overflow-x: auto; /* si la tabla no cabe (pantalla chica, zoom o escala de Windows), se desliza en lugar de cortarse */
   box-shadow: 0 1px 4px rgba(38, 48, 44, 0.04);
 }
 .tabla td { overflow-wrap: anywhere; }
@@ -1370,3 +1370,10 @@ button.sup-chip:hover { border-color: var(--sage); }
 /* Botones apagados (por ejemplo, mientras se cobra): se nota que no se pueden usar */
 .boton:disabled { opacity: 0.5; cursor: wait; transform: none; box-shadow: none; }
 .cobro-estado { margin: 4px 0 0; font-weight: 700; }
+/* Productos: los botones (Inventario, Historial, Editar) siempre a la vista, aunque la tabla se deslice */
+.tabla .col-acciones { position: sticky; right: 0; background: var(--surface); box-shadow: -6px 0 6px -6px rgba(0, 0, 0, 0.15); }
+.tabla th.col-acciones { background: #fafcf9; }
+.ver-bajas { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--text-soft); display: inline-flex; align-items: center; gap: 6px; }
+/* La tabla de Productos no se aprieta hasta que los nombres ocupan muchos renglones: si no cabe, se desliza de lado */
+.tabla:has(#cuerpo-productos) { min-width: 1080px; }
+.tabla .col-descripcion { min-width: 220px; }

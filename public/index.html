@@ -333,20 +333,21 @@
       </div>
     </div>
     <div class="tarjetas-resumen">
-      <div class="tarjeta-dato"><small>Productos</small><b id="rep-inv-total">0</b></div>
+      <div class="tarjeta-dato"><small>Productos con existencia</small><b id="rep-inv-total">0</b></div>
       <div class="tarjeta-dato"><small>Unidades</small><b id="rep-inv-unidades">0</b></div>
       <div class="tarjeta-dato"><small>Bajo mínimo</small><b id="rep-inv-bajo">0</b></div>
       <div class="tarjeta-dato"><small>Agotados</small><b id="rep-inv-agotados">0</b></div>
+      <div class="tarjeta-dato"><small>En negativo</small><b id="rep-inv-negativos">0</b></div>
       <div class="tarjeta-dato"><small>Valor a costo</small><b id="rep-inv-costo">$0.00</b></div>
       <div class="tarjeta-dato"><small>Valor a precio de venta</small><b id="rep-inv-venta">$0.00</b></div>
     </div>
     <div class="zona-reportes">
       <div class="tarjeta">
         <h3>Existencias por sucursal</h3>
-        <table class="tabla"><thead><tr><th>Sucursal</th><th class="num">Productos</th><th class="num">Unidades</th><th class="num">Agotados</th><th class="num">Bajo mínimo</th><th class="num">Valor a costo</th></tr></thead><tbody id="rep-inv-por-sucursal"></tbody></table>
+        <table class="tabla"><thead><tr><th>Sucursal</th><th class="num">Productos</th><th class="num">Unidades</th><th class="num">Agotados</th><th class="num">En negativo</th><th class="num">Bajo mínimo</th><th class="num">Valor a costo</th></tr></thead><tbody id="rep-inv-por-sucursal"></tbody></table>
       </div>
       <div class="tarjeta">
-        <h3>Productos bajo mínimo</h3>
+        <h3>Por reponer <small class="texto-suave">(en su mínimo o abajo: bajo mínimo, agotados y en negativo)</small></h3>
         <table class="tabla"><thead><tr><th>Sucursal</th><th>Producto</th><th class="num">Existencia</th><th class="num">Mínimo</th></tr></thead><tbody id="rep-inv-bajo-minimo"></tbody></table>
       </div>
     </div>
@@ -706,7 +707,8 @@
     <div class="encabezado-seccion"><h2>Administración</h2></div>
     <div class="zona-admin">
       <div class="tarjeta">
-        <h3>Usuarios <button id="boton-nuevo-usuario" class="boton primario chico"><svg class="icono"><use href="#i-mas"/></svg>Nuevo</button></h3>
+        <h3>Usuarios <button id="boton-nuevo-usuario" class="boton primario chico"><svg class="icono"><use href="#i-mas"/></svg>Nuevo</button>
+          <label class="ver-bajas"><input type="checkbox" id="usuarios-bajas"> Ver dados de baja</label></h3>
         <table class="tabla">
           <thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Sucursal</th><th></th></tr></thead>
           <tbody id="cuerpo-usuarios"></tbody>

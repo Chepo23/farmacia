@@ -133,6 +133,7 @@ async function generarReporteInventario() {
   poner('rep-inv-unidades', Number(r.total_unidades || 0).toLocaleString('es-MX'));
   poner('rep-inv-bajo', r.bajo_minimo ?? 0);
   poner('rep-inv-agotados', r.agotados ?? 0);
+  poner('rep-inv-negativos', r.negativos ?? 0);
   poner('rep-inv-costo', dinero(r.valor_costo));
   poner('rep-inv-venta', dinero(r.valor_venta));
 
@@ -141,6 +142,7 @@ async function generarReporteInventario() {
     { num: true, valor: (s) => s.productos || 0 },
     { num: true, valor: (s) => Number(s.unidades || 0).toLocaleString('es-MX') },
     { num: true, valor: (s) => s.agotados || 0 },
+    { num: true, valor: (s) => s.negativos || 0 },
     { num: true, valor: (s) => s.bajo_minimo || 0 },
     { num: true, valor: (s) => dinero(s.valor_costo) },
   ], 'Sin inventario');
@@ -150,7 +152,7 @@ async function generarReporteInventario() {
     { valor: (p) => escaparHtml(p.descripcion) },
     { num: true, valor: (p) => p.existencia },
     { num: true, valor: (p) => p.minimo },
-  ], 'No hay productos bajo mínimo');
+  ], 'No hay nada por reponer');
 }
 
 document.getElementById('boton-generar-reporte').addEventListener('click', generarReporte);

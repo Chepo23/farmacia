@@ -19,9 +19,9 @@ function pintarEncabezadoProductos() {
   const todos = Productos.lista.length > 0 && Productos.lista.every((p) => Productos.seleccion.has(p.id));
   document.getElementById('encabezado-productos').innerHTML = `<tr>
     ${puedeDarDeBaja() ? `<th><input type="checkbox" id="seleccionar-productos" title="Seleccionar todos los de la lista" aria-label="Seleccionar todos" ${todos ? 'checked' : ''}></th>` : ''}
-    <th>Código</th><th>Descripción</th><th class="num">Costo</th><th class="num">Precio</th>
+    <th>Código</th><th class="col-descripcion">Descripción</th><th class="num">Costo</th><th class="num">Precio</th>
     ${App.sucursales.map((s) => `<th class="num" title="Existencia en ${escaparHtml(s.nombre)}">${escaparHtml(s.nombre)}</th>`).join('')}
-    <th></th>
+    <th class="col-acciones"></th>
   </tr>`;
 }
 
@@ -70,11 +70,11 @@ async function cargarProductos() {
       return `<tr class="${Productos.seleccion.has(p.id) ? 'fila-destacada' : ''}">
         ${puedeDarDeBaja() ? `<td><input type="checkbox" class="elegir-producto" data-id="${p.id}" aria-label="Seleccionar" ${Productos.seleccion.has(p.id) ? 'checked' : ''}></td>` : ''}
         <td>${escaparHtml(p.codigo_barras || '')}</td>
-        <td>${escaparHtml(p.descripcion)}${p.es_coctel ? ' <span class="chip ok" title="Se cobra con Cóctel (F10) en la venta">Cóctel</span>' : ''}${p.departamento ? `<br><small class="texto-suave">${escaparHtml(p.departamento)}</small>` : ''}</td>
+        <td class="col-descripcion">${escaparHtml(p.descripcion)}${p.es_coctel ? ' <span class="chip ok" title="Se cobra con Cóctel (F10) en la venta">Cóctel</span>' : ''}${p.departamento ? `<br><small class="texto-suave">${escaparHtml(p.departamento)}</small>` : ''}</td>
         <td class="num">${dinero(p.precio_costo)}</td>
         <td class="num">${dinero(p.precio_venta)}${p.precio_mayoreo != null ? `<br><small title="Precio de mayoreo">${dinero(p.precio_mayoreo)}${p.cantidad_mayoreo ? ` desde ${p.cantidad_mayoreo}` : ''}</small>` : ''}${piezasCajaDe(p) ? `<br><small title="Precio de la caja completa">caja c/${piezasCajaDe(p)}: ${dinero(p.precio_caja)}</small>` : ''}</td>
         ${celdas}
-        <td style="white-space:nowrap">
+        <td class="col-acciones" style="white-space:nowrap">
           ${p.usa_inventario ? `<button class="boton chico" data-accion="inventario" data-id="${p.id}">Inventario</button>` : ''}
           <button class="boton chico" data-accion="kardex" data-id="${p.id}" title="Historial de movimientos"><svg class="icono"><use href="#i-historial"/></svg>Historial</button>
           <button class="boton chico" data-accion="editar" data-id="${p.id}">Editar</button>
@@ -154,6 +154,7 @@ async function formularioProducto(p = {}) {
       <button class="boton exito" id="prod-guardar">Guardar</button>
     </div>
   `);
+  protegerModal(modal);
 
   // Margen de ganancia mientras se capturan los precios
   const margen = () => {
@@ -181,6 +182,8 @@ async function formularioProducto(p = {}) {
   ajustarCoctel();
 
   modal.querySelector('#prod-cancelar').addEventListener('click', cerrarModal);
+  // Si después de "Guardar así" se corrige algo, se vuelve a revisar el precio
+  modal.addEventListener('input', () => { delete modal.dataset.confirmarPrecio; });
   modal.querySelector('#prod-guardar').addEventListener('click', async () => {
     const errorEl = modal.querySelector('#prod-error');
     errorEl.hidden = true;
@@ -202,12 +205,30 @@ async function formularioProducto(p = {}) {
           sucursal_id: modal.querySelector('#prod-sucursal')?.value || App.usuario.sucursal_id,
           existencia_inicial: modal.querySelector('#prod-existencia')?.value || 0,
           minimo_inicial: modal.querySelector('#prod-minimo')?.value || 0,
+          confirmar_precio: modal.dataset.confirmarPrecio === '1',
+          // Cómo estaba al abrirlo: si alguien más lo cambia mientras, lo que aquí no se tocó no se regresa
+          original: esNuevo ? undefined : {
+            codigo_barras: p.codigo_barras, descripcion: p.descripcion, departamento: p.departamento, precio_costo: p.precio_costo,
+            precio_venta: p.precio_venta, precio_mayoreo: p.precio_mayoreo, cantidad_mayoreo: p.cantidad_mayoreo, piezas_caja: p.piezas_caja,
+            precio_caja: p.precio_caja, usa_inventario: p.usa_inventario, es_coctel: p.es_coctel,
+          },
         },
       });
       cerrarModal();
       aviso(respuesta.aviso || 'Producto guardado', respuesta.aviso ? 'error' : 'exito');
       cargarProductos();
     } catch (err) {
+      if (err.codigo === 'PRECIO_DUDOSO') {
+        const asiEsta = await confirmar({
+          titulo: 'Revisa el precio', mensaje: err.datos?.avisos ? err.datos.avisos.join(' ') : err.message,
+          boton: 'Guardar así', botonNo: 'Corregir', enfocarNo: true,
+        });
+        if (asiEsta && modal.isConnected) {
+          modal.dataset.confirmarPrecio = '1';
+          modal.querySelector('#prod-guardar').click();
+        }
+        return;
+      }
       errorEl.textContent = err.message;
       errorEl.hidden = false;
     }
@@ -454,7 +475,11 @@ document.getElementById('cuerpo-productos').addEventListener('click', async (e) 
   if (!boton) return;
   const producto = Productos.lista.find((p) => p.id === Number(boton.dataset.id));
   if (!producto) return;
-  if (boton.dataset.accion === 'editar') formularioProducto(producto);
+  if (boton.dataset.accion === 'editar') {
+    // Se abre con lo de ahora: la lista pudo cargarse hace rato y otra persona pudo cambiarlo
+    const fresco = await api(`/api/productos?ids=${producto.id}`).then((lista) => lista && lista[0]).catch(() => null);
+    formularioProducto(fresco || producto);
+  }
   if (boton.dataset.accion === 'inventario') formularioInventario(producto);
   if (boton.dataset.accion === 'kardex') mostrarKardex(producto);
   if (boton.dataset.accion === 'eliminar') {

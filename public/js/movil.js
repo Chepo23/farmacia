@@ -713,6 +713,12 @@ function altaProducto(codigo) {
       <button class="m-boton principal" data-r="si">Guardar</button>
     </div>`);
   hoja.querySelector('[data-r="no"]').addEventListener('click', () => cerrarHoja());
+  // Si después del aviso se corrige algún número, se vuelve a revisar el precio
+  hoja.addEventListener('input', () => {
+    if (hoja.dataset.confirmarPrecio !== '1') return;
+    delete hoja.dataset.confirmarPrecio;
+    hoja.querySelector('[data-r="si"]').textContent = 'Guardar';
+  });
   hoja.querySelector('[data-r="si"]').addEventListener('click', async () => {
     const error = hoja.querySelector('#hoja-error');
     error.hidden = true;
@@ -730,6 +736,7 @@ function altaProducto(codigo) {
           usa_inventario: true,
           sucursal_id: M.sucursalId,
           existencia_inicial: conPiezas ? hoja.querySelector('#alta-piezas').value || 0 : 0,
+          confirmar_precio: hoja.dataset.confirmarPrecio === '1',
         },
       });
       cerrarHoja();
@@ -737,6 +744,13 @@ function altaProducto(codigo) {
       const producto = await productoPorCodigo(codigo, { fresco: true });
       if (producto) usarProducto(producto);
     } catch (e) {
+      if (e.codigo === 'PRECIO_DUDOSO' && hoja.dataset.confirmarPrecio !== '1') {
+        hoja.dataset.confirmarPrecio = '1';
+        error.textContent = `${e.message} Si así está bien, toca «Guardar así».`;
+        error.hidden = false;
+        hoja.querySelector('[data-r="si"]').textContent = 'Guardar así';
+        return;
+      }
       error.textContent = e.message;
       error.hidden = false;
     }
@@ -944,6 +958,12 @@ function cambiarPrecio() {
       <button class="m-boton principal" data-r="si">Guardar precio</button>
     </div>`);
   hoja.querySelector('[data-r="no"]').addEventListener('click', () => cerrarHoja());
+  // Si después del aviso se corrige algún número, se vuelve a revisar el precio
+  hoja.addEventListener('input', () => {
+    if (hoja.dataset.confirmarPrecio !== '1') return;
+    delete hoja.dataset.confirmarPrecio;
+    hoja.querySelector('[data-r="si"]').textContent = 'Guardar precio';
+  });
   hoja.querySelector('[data-r="si"]').addEventListener('click', async () => {
     const error = hoja.querySelector('#hoja-error');
     error.hidden = true;
@@ -964,12 +984,26 @@ function cambiarPrecio() {
             piezas_caja: hoja.querySelector('#precio-piezas-caja').value,
             precio_caja: hoja.querySelector('#precio-caja').value,
           }),
+          confirmar_precio: hoja.dataset.confirmarPrecio === '1',
+          // Cómo estaba al abrirlo: si alguien más lo cambia mientras, lo que aquí no se tocó no se regresa
+          original: {
+            codigo_barras: p.codigo_barras, descripcion: p.descripcion, departamento: p.departamento, precio_costo: p.precio_costo,
+            precio_venta: p.precio_venta, precio_mayoreo: p.precio_mayoreo, cantidad_mayoreo: p.cantidad_mayoreo, piezas_caja: p.piezas_caja,
+            precio_caja: p.precio_caja, usa_inventario: p.usa_inventario, es_coctel: p.es_coctel,
+          },
         },
       });
       cerrarHoja();
       aviso('Precio actualizado en todas las sucursales', 'exito');
       mostrarProducto(await productoPorId(p.id));
     } catch (e) {
+      if (e.codigo === 'PRECIO_DUDOSO' && hoja.dataset.confirmarPrecio !== '1') {
+        hoja.dataset.confirmarPrecio = '1';
+        error.textContent = `${e.message} Si así está bien, toca «Guardar así».`;
+        error.hidden = false;
+        hoja.querySelector('[data-r="si"]').textContent = 'Guardar así';
+        return;
+      }
       error.textContent = e.message;
       error.hidden = false;
     }

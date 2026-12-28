@@ -70,6 +70,7 @@ export const TIPOS_CAMBIO = {
   usuario_alta: 'Alta de usuario',
   usuario_cambio: 'Cambio de usuario',
   usuario_baja: 'Baja de usuario',
+  usuario_reactivado: 'Usuario reactivado',
   sucursal_alta: 'Alta de sucursal',
   sucursal_cambio: 'Cambio de sucursal',
   sucursal_baja: 'Baja de sucursal',
@@ -104,7 +105,7 @@ export const TIPOS_CAMBIO = {
 };
 export const GRUPOS_CAMBIO = {
   productos: ['producto_alta', 'producto_cambio', 'producto_baja', 'departamento_baja'],
-  usuarios: ['usuario_alta', 'usuario_cambio', 'usuario_baja', 'sucursal_alta', 'sucursal_cambio', 'sucursal_baja'],
+  usuarios: ['usuario_alta', 'usuario_cambio', 'usuario_baja', 'usuario_reactivado', 'sucursal_alta', 'sucursal_cambio', 'sucursal_baja'],
   caja: ['venta_cancelada', 'corte', 'apertura_corregida', 'efectivo_salida', 'efectivo_entrada', 'precio_en_venta', 'venta_en_cero',
     'venta_sin_existencia', 'devolucion', 'abono_cancelado', 'credito_cliente', 'gasto', 'gasto_cancelado'],
   apoyos: ['apoyo_enviado', 'apoyo_recibido', 'apoyo_cancelado', 'prestamo', 'prestamo_devuelto'],
@@ -113,6 +114,67 @@ export const GRUPOS_CAMBIO = {
 };
 
 // "precio $28.00 → $30.00, costo $14.50 → $15.00": para el registro de cambios
+// Precios que conviene revisar antes de guardar. No se prohíben (a veces son a propósito): la pantalla pregunta y, si
+// dicen que sí, se guardan. Un cóctel tiene su propia regla de precio y no se revisa aquí.
+export function preciosDudosos(p) {
+  if (!p || p.es_coctel) return [];
+  const num = (v) => (v === '' || v == null ? null : Number(v));
+  const dinero = (n) => `$${Number(n).toFixed(2)}`;
+  const costo = num(p.precio_costo) || 0;
+  const venta = num(p.precio_venta);
+  const mayoreo = num(p.precio_mayoreo);
+  const piezas = Number(p.piezas_caja) >= 2 ? Number(p.piezas_caja) : null;
+  const caja = num(p.precio_caja);
+  const avisos = [];
+  if (venta === 0) avisos.push('El precio de venta es $0.');
+  else if (venta != null && costo > 0 && venta < costo - 0.005) avisos.push(`Se vende abajo del costo (${dinero(venta)} contra ${dinero(costo)} de costo).`);
+  if (mayoreo != null && mayoreo > 0) {
+    if (venta > 0 && mayoreo >= venta - 0.005) avisos.push(`El mayoreo (${dinero(mayoreo)}) no es más barato que el precio normal (${dinero(venta)}).`);
+    else if (costo > 0 && mayoreo < costo - 0.005) avisos.push(`El mayoreo (${dinero(mayoreo)}) queda abajo del costo (${dinero(costo)}).`);
+  }
+  if (piezas && caja > 0) {
+    if (venta > 0 && caja > venta * piezas + 0.005) avisos.push(`La caja (${dinero(caja)}) cuesta más que sus ${piezas} piezas sueltas (${dinero(venta * piezas)}).`);
+    else if (costo > 0 && caja < costo * piezas - 0.005) avisos.push(`La caja (${dinero(caja)}) queda abajo del costo de sus ${piezas} piezas (${dinero(costo * piezas)}).`);
+  }
+  return avisos;
+}
+
+// Dos personas editando el mismo producto: la pantalla manda cómo estaba al abrirlo (original). Lo que esta persona no
+// tocó se queda como está ahora (si otro lo cambió mientras, no se regresa); si los dos cambiaron lo mismo a cosas
+// distintas, es un conflicto y no se guarda.
+const CAMPOS_EDITABLES = {
+  codigo_barras: 'el código', descripcion: 'la descripción', departamento: 'el departamento', precio_costo: 'el costo',
+  precio_venta: 'el precio de venta', precio_mayoreo: 'el precio de mayoreo', cantidad_mayoreo: 'la cantidad de mayoreo',
+  piezas_caja: 'las piezas por caja', precio_caja: 'el precio de la caja', usa_inventario: 'si lleva inventario', es_coctel: 'si es cóctel',
+};
+function comparable(campo, v) {
+  if (/^(precio_|cantidad_|piezas_)/.test(campo)) return v === '' || v == null ? null : Math.round(Number(v) * 100) / 100;
+  if (campo === 'usa_inventario' || campo === 'es_coctel') return v === true || v === 1 || v === '1' || v === 'true';
+  return String(v ?? '').trim();
+}
+export function juntarCambiosProducto(actual, datos, original) {
+  if (!actual || !original || typeof original !== 'object') return { datos, conflictos: [] };
+  const juntos = { ...datos };
+  const conflictos = [];
+  for (const campo of Object.keys(CAMPOS_EDITABLES)) {
+    if (!(campo in datos) || !(campo in original)) continue;
+    const [antes, ahora, nuevo] = [comparable(campo, original[campo]), comparable(campo, actual[campo]), comparable(campo, datos[campo])];
+    if (ahora === antes) continue; // nadie más lo cambió
+    if (nuevo === antes) juntos[campo] = actual[campo]; // esta persona no lo tocó: se queda lo de ahora
+    else if (nuevo !== ahora) conflictos.push(campo); // los dos lo cambiaron, a cosas distintas
+  }
+  return { datos: juntos, conflictos };
+}
+export const textoConflicto = (campos) => `Mientras editabas, alguien más cambió ${campos.map((c) => CAMPOS_EDITABLES[c] || c).join(', ')}. `
+  + 'Cierra y vuelve a abrir el producto para ver cómo quedó, y cámbialo otra vez si hace falta.';
+
+// ¿Se movió algún precio (costo, venta, mayoreo o caja)? Solo entonces se revisan los precios al editar
+export function cambiaronPrecios(antes, despues) {
+  const num = (v) => (v === '' || v == null ? null : Number(v));
+  return ['precio_costo', 'precio_venta', 'precio_mayoreo', 'cantidad_mayoreo', 'piezas_caja', 'precio_caja']
+    .some((c) => c in despues && num(antes[c]) !== num(despues[c]));
+}
+
 export function describirCambiosProducto(antes, despues) {
   const lista = [];
   const dinero = (n) => (n == null ? 'sin mayoreo' : `$${Number(n).toFixed(2)}`);

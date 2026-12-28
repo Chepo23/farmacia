@@ -108,11 +108,13 @@ function recuadroNuevo(id, clase) {
   return nuevo;
 }
 
-function abrirModal(html) {
+// proteger: es un formulario; si se capturó algo, Esc o un clic afuera preguntan antes de cerrarlo
+function abrirModal(html, { proteger = false } = {}) {
   const fondo = document.getElementById('fondo-modal');
   const contenido = recuadroNuevo('contenido-modal', 'modal');
   contenido.innerHTML = html;
   fondo.hidden = false;
+  if (proteger) protegerModal(contenido);
   const primero = contenido.querySelector('input, select, button');
   if (primero) primero.focus();
   return contenido;
@@ -127,12 +129,34 @@ function cerrarModal() {
   }
 }
 
+// Un formulario: lo que ya trae (lo llena quien lo abre justo después) no cuenta como capturado
+function protegerModal(contenido) {
+  contenido.dataset.proteger = '1';
+  setTimeout(() => { if (contenido.isConnected) contenido.dataset.firma = firmaModal(contenido); }, 0);
+}
+
+const firmaModal = (contenido) => JSON.stringify([...contenido.querySelectorAll('input, select, textarea')]
+  .map((c) => (c.type === 'checkbox' || c.type === 'radio' ? c.checked : c.value)));
+
+// Esc o un clic afuera: si la ventana es un formulario con algo capturado, se pregunta antes de perderlo
+async function intentarCerrarModal() {
+  const contenido = document.getElementById('contenido-modal');
+  if (contenido.dataset.proteger === '1' && contenido.dataset.firma !== undefined && firmaModal(contenido) !== contenido.dataset.firma) {
+    const cerrar = await confirmar({
+      titulo: '¿Cerrar sin guardar?', mensaje: 'Se pierde lo que capturaste.', boton: 'Cerrar sin guardar',
+      botonNo: 'Seguir capturando', enfocarNo: true, peligro: true,
+    });
+    if (!cerrar || !contenido.isConnected) return;
+  }
+  cerrarModal();
+}
+
 function hayModalAbierto() {
   return !document.getElementById('fondo-modal').hidden || !document.getElementById('fondo-dialogo').hidden;
 }
 
 document.getElementById('fondo-modal').addEventListener('mousedown', (e) => {
-  if (e.target.id === 'fondo-modal' && !App.modalBloqueado) cerrarModal();
+  if (e.target.id === 'fondo-modal' && !App.modalBloqueado) intentarCerrarModal();
 });
 
 // ---------- Diálogos (encima de la ventana abierta): confirmar y pedir un texto ----------
@@ -169,16 +193,16 @@ function confirmar({ titulo, mensaje = '', boton = 'Aceptar', peligro = false, b
       <h3>${escaparHtml(titulo)}</h3>
       ${mensaje ? `<p>${escaparHtml(mensaje)}</p>` : ''}
       <div class="pie">
-        <button class="boton" data-respuesta="no">${escaparHtml(botonNo)}</button>
+        ${botonNo ? `<button class="boton" data-respuesta="no">${escaparHtml(botonNo)}</button>` : ''}
         ${otro ? `<button class="boton" data-respuesta="otro">${escaparHtml(otro)}</button>` : ''}
         <button class="boton ${peligro ? 'peligro' : 'exito'}" data-respuesta="si">${escaparHtml(boton)}</button>
       </div>`);
-    if (enfocarNo) dialogo.querySelector('[data-respuesta="no"]').focus();
+    if (enfocarNo) dialogo.querySelector('[data-respuesta="no"]')?.focus();
     let respuesta = false;
     alCerrarDialogo = () => resolver(respuesta);
     dialogo.querySelector('[data-respuesta="si"]').addEventListener('click', () => { respuesta = true; cerrarDialogo(); });
     dialogo.querySelector('[data-respuesta="otro"]')?.addEventListener('click', () => { respuesta = 'otro'; cerrarDialogo(); });
-    dialogo.querySelector('[data-respuesta="no"]').addEventListener('click', cerrarDialogo);
+    dialogo.querySelector('[data-respuesta="no"]')?.addEventListener('click', cerrarDialogo);
   });
 }
 
@@ -271,7 +295,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (dialogoAbierto()) cerrarDialogo();
-    else if (hayModalAbierto() && !App.modalBloqueado) cerrarModal();
+    else if (hayModalAbierto() && !App.modalBloqueado) intentarCerrarModal();
   }
 });
 
@@ -783,7 +807,15 @@ async function iniciar() {
     api('/api/config').catch(() => null),
   ]);
   pintarInfoUsuario();
-  await pedirApertura();
+  if (Number(App.usuario.jefe) === 1) {
+    // El jefe entra a consultar sin abrir la caja: si ya está abierta se une al turno; si va a cobrar, ahí se le pide
+    const turno = await api('/api/cortes/turno').catch(() => ({}));
+    App.apertura = turno.apertura || null;
+    App.sinCorte = turno.sin_corte || null;
+    if (App.apertura) pintarTurno();
+  } else {
+    await pedirApertura();
+  }
   if (App.usuario.rol === 'admin' && App.usuario.es_central === 1) {
     document.querySelectorAll('.solo-admin').forEach((el) => { el.hidden = false; });
   }

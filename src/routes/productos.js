@@ -7,7 +7,16 @@ const catalogo = require('../catalogo');
 const inventario = require('../inventario');
 const bitacora = require('../bitacora');
 const { ErrorApp, manejar } = require('../central');
-const { codigoEnPiezas, describirCambiosProducto } = require('../../supabase/functions/movil/supervision.mjs');
+const {
+  codigoEnPiezas, describirCambiosProducto, preciosDudosos, cambiaronPrecios, juntarCambiosProducto, textoConflicto,
+} = require('../../supabase/functions/movil/supervision.mjs');
+
+// Un precio que parece error (en $0, abajo del costo, mayoreo que no es más barato…) no se guarda sin que lo confirmen
+function revisarPrecios(datos, body) {
+  const avisos = preciosDudosos(datos);
+  if (!avisos.length || body?.confirmar_precio === true) return null;
+  return { error: `Revisa el precio: ${avisos.join(' ')}`, codigo: 'PRECIO_DUDOSO', avisos };
+}
 
 const router = express.Router();
 
@@ -192,6 +201,8 @@ router.post('/', manejar(async (req, res) => {
   if (datos.es_coctel && !esAdminCentral(req.usuario)) {
     return res.status(403).json({ error: 'Solo la central da de alta los cócteles', codigo: 'SOLO_CENTRAL' });
   }
+  const dudoso = revisarPrecios(datos, req.body);
+  if (dudoso) return res.status(409).json(dudoso);
   const sucursalId = sucursalPermitida(req, req.body?.sucursal_id);
   const existenciaInicial = req.body?.existencia_inicial === '' || req.body?.existencia_inicial == null
     ? 0 : Number(req.body.existencia_inicial);
@@ -238,6 +249,12 @@ router.put('/:id', manejar(async (req, res) => {
   const datos = catalogo.validar(req.body || {});
   if (datos.error) return res.status(400).json({ error: datos.error });
   const actual = await catalogo.porId(req.params.id);
+  // Si alguien más lo cambió mientras se editaba: lo que esta persona no tocó no se regresa
+  const junta = juntarCambiosProducto(actual, datos, req.body?.original);
+  if (junta.conflictos.length) {
+    return res.status(409).json({ error: textoConflicto(junta.conflictos), codigo: 'PRODUCTO_CAMBIADO', campos: junta.conflictos });
+  }
+  Object.assign(datos, junta.datos);
   if (!esAdminCentral(req.usuario)) {
     if (!actual) return res.status(404).json({ error: 'Producto no encontrado' });
     if (CAMPOS_PRECIO.some((campo) => !mismoValor(actual[campo], datos[campo]))) {
@@ -246,6 +263,10 @@ router.put('/:id', manejar(async (req, res) => {
         codigo: 'SOLO_CENTRAL',
       });
     }
+  }
+  if (!actual || cambiaronPrecios(actual, datos)) {
+    const dudoso = revisarPrecios(datos, req.body);
+    if (dudoso) return res.status(409).json(dudoso);
   }
   await catalogo.actualizar(req.params.id, datos);
   if (actual) {

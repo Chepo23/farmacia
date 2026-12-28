@@ -11,7 +11,8 @@ async function conJefa(base, admin) {
   return entrar(base, 'jefa', '9876', { caja: false });
 }
 const alta = async (admin, datos) => {
-  const r = await admin.post('/api/productos', { existencia_inicial: 0, ...datos });
+  // Los precios de estas pruebas son a propósito (abajo del costo…): se confirman, como en la pantalla
+  const r = await admin.post('/api/productos', { existencia_inicial: 0, confirmar_precio: true, ...datos });
   assert.ok(r.body.id, JSON.stringify(r.body));
   return r.body.id;
 };

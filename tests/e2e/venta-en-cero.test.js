@@ -13,7 +13,8 @@ test('nada sale en $0 sin preguntar', async (t) => {
   assert.equal(nuevo.status, 200, JSON.stringify(nuevo.body));
   const jefa = await entrar(servidor.base, 'jefa', '9876', { caja: false });
   const alta = async (datos) => {
-    const r = await admin.post('/api/productos', { existencia_inicial: 10, ...datos });
+    // Los precios de estas pruebas son a propósito (en $0…): se confirman, como en la pantalla
+    const r = await admin.post('/api/productos', { existencia_inicial: 10, confirmar_precio: true, ...datos });
     assert.ok(r.body.id, JSON.stringify(r.body));
     return r.body.id;
   };

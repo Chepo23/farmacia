@@ -10,7 +10,9 @@
 // Web Crypto, así se prueba en Node con la central falsa y se publica tal cual en Supabase.
 // Lo del jefe (movimientos, cambios, inventario de las sucursales e inventario del día) vive en
 // supervision.mjs, que también usa el servidor de cada computadora.
-import { codigoEnPiezas, crearSupervision, describirCambiosProducto, ZONA_HORARIA } from './supervision.mjs';
+import {
+  codigoEnPiezas, crearSupervision, describirCambiosProducto, preciosDudosos, cambiaronPrecios, juntarCambiosProducto, textoConflicto, ZONA_HORARIA,
+} from './supervision.mjs';
 import { crearVentasCentral } from './ventas.mjs';
 import { conCodigo, filtroBusqueda, ordenarEncontrados, patronesSinAcentos } from './busqueda.mjs';
 import { crearRecomendaciones } from './recomendaciones.mjs';
@@ -737,6 +739,11 @@ export function crearManejador({
     const datos = validarProducto(cuerpo);
     if (datos.error) throw new ErrorApp(datos.error);
     const antes = await productoPorId(params[0]);
+    // Si alguien más lo cambió mientras se editaba: lo que esta persona no tocó no se regresa
+    const junta = juntarCambiosProducto(antes, datos, cuerpo.original);
+    if (junta.conflictos.length) throw new ErrorApp(textoConflicto(junta.conflictos), { status: 409, codigo: 'PRODUCTO_CAMBIADO', datos: { campos: junta.conflictos } });
+    Object.assign(datos, junta.datos);
+    if (!antes || cambiaronPrecios(antes, datos)) revisarPrecios({ ...datos, es_coctel: antes?.es_coctel }, cuerpo);
     // Un cóctel no se vende por caja ni lleva inventario
     if (antes && antes.es_coctel) {
       delete datos.piezas_caja;
@@ -766,9 +773,18 @@ export function crearManejador({
 
   // Cualquier usuario da de alta un producto nuevo con su existencia en su sucursal (por ejemplo, al
   // recibir mercancía). Cambiar los precios de uno que ya existe sigue siendo de la central.
+  // Un precio que parece error (en $0, abajo del costo, mayoreo que no es más barato…) no se guarda sin que lo confirmen
+  function revisarPrecios(datos, cuerpo) {
+    const avisos = preciosDudosos(datos);
+    if (avisos.length && cuerpo?.confirmar_precio !== true) {
+      throw new ErrorApp(`Revisa el precio: ${avisos.join(' ')}`, { status: 409, codigo: 'PRECIO_DUDOSO', datos: { avisos } });
+    }
+  }
+
   ruta('POST', /^\/api\/productos$/, async ({ usuario, cuerpo }) => {
     const datos = validarProducto(cuerpo);
     if (datos.error) throw new ErrorApp(datos.error);
+    revisarPrecios(datos, cuerpo);
     const sucursalId = await sucursalPermitida(usuario, cuerpo.sucursal_id);
     const existenciaInicial = numeroONulo(cuerpo.existencia_inicial) ?? 0;
     const minimoInicial = numeroONulo(cuerpo.minimo_inicial) ?? 0;

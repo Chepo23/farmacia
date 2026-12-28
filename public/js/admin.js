@@ -5,7 +5,7 @@ async function cargarAdmin() {
   if (App.usuario.rol !== 'admin') return;
   try {
     [Admin.usuarios, Admin.sucursales, Admin.departamentos] = await Promise.all([
-      api('/api/admin/usuarios'),
+      api(`/api/admin/usuarios${document.getElementById('usuarios-bajas')?.checked ? '?bajas=1' : ''}`),
       api('/api/admin/sucursales'),
       api('/api/departamentos'),
     ]);
@@ -26,7 +26,13 @@ async function cargarAdmin() {
 
   document.getElementById('cuerpo-usuarios').innerHTML = Admin.usuarios
     .map(
-      (u) => `<tr>
+      (u) => (Number(u.activo) === 0 ? `<tr class="fila-cancelada">
+        <td>${escaparHtml(u.nombre)} <small>(dado de baja)</small></td>
+        <td>${escaparHtml(u.usuario)}</td>
+        <td>${Number(u.jefe) === 1 ? 'Jefe' : u.rol === 'admin' ? 'Administrador' : 'Cajero'}</td>
+        <td>${escaparHtml(u.sucursal)}</td>
+        <td><button class="boton chico" data-accion="reactivar" data-id="${u.id}">Reactivar</button></td>
+      </tr>` : `<tr>
         <td>${escaparHtml(u.nombre)}</td>
         <td>${escaparHtml(u.usuario)}</td>
         <td>${Number(u.jefe) === 1 ? '<b>Jefe</b>' : u.rol === 'admin' ? 'Administrador' : 'Cajero'}</td>
@@ -35,7 +41,7 @@ async function cargarAdmin() {
           <button class="boton chico" data-accion="editar" data-id="${u.id}">Editar</button>
           ${u.id === App.usuario.id ? '' : `<button class="boton chico peligro-suave" data-accion="eliminar" data-id="${u.id}" title="Dar de baja"><svg class="icono"><use href="#i-basura"/></svg></button>`}
         </td>
-      </tr>`
+      </tr>`)
     )
     .join('');
 
@@ -62,18 +68,20 @@ async function cargarAdmin() {
   pintarPrograma();
 }
 
-function formularioUsuario(u = {}) {
+// reactivar: un empleado dado de baja vuelve con su mismo historial (se pueden corregir sus datos)
+function formularioUsuario(u = {}, { reactivar = false } = {}) {
   const esNuevo = !u.id;
   const rol = Number(u.jefe) === 1 ? 'jefe' : u.rol;
   const central = Admin.sucursales.find((s) => Number(s.es_central) === 1);
   const modal = abrirModal(`
-    <h3>${esNuevo ? 'Nuevo usuario' : 'Editar usuario'}</h3>
+    <h3>${reactivar ? 'Reactivar usuario' : esNuevo ? 'Nuevo usuario' : 'Editar usuario'}</h3>
+    ${reactivar ? '<p class="texto-suave">Vuelve a entrar con su mismo historial de ventas. Revisa su rol y su sucursal.</p>' : ''}
     <div class="fila">
       <label>Nombre completo <input type="text" id="usu-nombre" value="${escaparHtml(u.nombre || '')}" maxlength="120"></label>
       <label>Usuario (para entrar) <input type="text" id="usu-usuario" value="${escaparHtml(u.usuario || '')}" maxlength="30" autocomplete="off"></label>
     </div>
     <div class="fila">
-      <label>Contraseña ${esNuevo ? '(mínimo 4 caracteres)' : '(dejar vacío para no cambiarla)'}
+      <label>Contraseña ${reactivar ? '(vacía: la de antes)' : esNuevo ? '(mínimo 4 caracteres)' : '(dejar vacío para no cambiarla)'}
         <input type="password" id="usu-password" autocomplete="new-password">
       </label>
       <label>Rol
@@ -98,6 +106,7 @@ function formularioUsuario(u = {}) {
       <button class="boton exito" id="usu-guardar">Guardar</button>
     </div>
   `);
+  protegerModal(modal);
   // El jefe siempre es de la central
   const selectorRol = modal.querySelector('#usu-rol');
   const selectorSucursal = modal.querySelector('#usu-sucursal');
@@ -113,21 +122,39 @@ function formularioUsuario(u = {}) {
   modal.querySelector('#usu-guardar').addEventListener('click', async () => {
     const errorEl = modal.querySelector('#usu-error');
     errorEl.hidden = true;
+    const body = {
+      nombre: modal.querySelector('#usu-nombre').value,
+      usuario: modal.querySelector('#usu-usuario').value,
+      password: modal.querySelector('#usu-password').value,
+      rol: modal.querySelector('#usu-rol').value,
+      sucursal_id: modal.querySelector('#usu-sucursal').value,
+    };
     try {
-      await api(esNuevo ? '/api/admin/usuarios' : '/api/admin/usuarios/' + u.id, {
-        method: esNuevo ? 'POST' : 'PUT',
-        body: {
-          nombre: modal.querySelector('#usu-nombre').value,
-          usuario: modal.querySelector('#usu-usuario').value,
-          password: modal.querySelector('#usu-password').value,
-          rol: modal.querySelector('#usu-rol').value,
-          sucursal_id: modal.querySelector('#usu-sucursal').value,
-        },
-      });
+      if (reactivar) await api(`/api/admin/usuarios/${u.id}/reactivar`, { method: 'POST', body });
+      else await api(esNuevo ? '/api/admin/usuarios' : '/api/admin/usuarios/' + u.id, { method: esNuevo ? 'POST' : 'PUT', body });
       cerrarModal();
-      aviso('Usuario guardado', 'exito');
+      aviso(reactivar ? 'Usuario reactivado' : 'Usuario guardado', 'exito');
       cargarAdmin();
     } catch (err) {
+      // Ese nombre de usuario es de alguien dado de baja: mejor reactivarlo (conserva sus ventas)
+      if (err.codigo === 'USUARIO_DADO_DE_BAJA') {
+        const si = await confirmar({
+          titulo: 'Ese usuario está dado de baja',
+          mensaje: `"${body.usuario}" es de ${err.datos.nombre}, que está dado de baja. ¿Reactivarlo con estos datos? Conserva su historial de ventas.`,
+          boton: 'Reactivar', botonNo: 'Cancelar',
+        });
+        if (!si) return;
+        try {
+          await api(`/api/admin/usuarios/${err.datos.id}/reactivar`, { method: 'POST', body });
+          cerrarModal();
+          aviso('Usuario reactivado', 'exito');
+          cargarAdmin();
+        } catch (err2) {
+          errorEl.textContent = err2.message;
+          errorEl.hidden = false;
+        }
+        return;
+      }
       errorEl.textContent = err.message;
       errorEl.hidden = false;
     }
@@ -149,6 +176,7 @@ function formularioSucursal(s = {}, alGuardar = null) {
       <button class="boton exito" id="suc-guardar">Guardar</button>
     </div>
   `);
+  protegerModal(modal);
   modal.querySelector('#suc-cancelar').addEventListener('click', cerrarModal);
   modal.querySelector('#suc-guardar').addEventListener('click', async () => {
     const errorEl = modal.querySelector('#suc-error');
@@ -547,6 +575,7 @@ document.getElementById('cuerpo-usuarios').addEventListener('click', async (e) =
   const usuario = Admin.usuarios.find((u) => u.id === Number(boton.dataset.id));
   if (!usuario) return;
   if (boton.dataset.accion === 'editar') formularioUsuario(usuario);
+  if (boton.dataset.accion === 'reactivar') formularioUsuario(usuario, { reactivar: true });
   if (boton.dataset.accion === 'eliminar') {
     const confirmado = await confirmar({
       titulo: 'Dar de baja al usuario',
@@ -564,6 +593,8 @@ document.getElementById('cuerpo-usuarios').addEventListener('click', async (e) =
     }
   }
 });
+
+document.getElementById('usuarios-bajas').addEventListener('change', () => cargarAdmin());
 
 document.getElementById('cuerpo-sucursales').addEventListener('click', async (e) => {
   const boton = e.target.closest('button[data-accion]');
@@ -590,7 +621,9 @@ document.getElementById('cuerpo-sucursales').addEventListener('click', async (e)
       App.sucursales = await api('/api/admin/sucursales');
       cargarAdmin();
     } catch (err) {
-      aviso(err.message, 'error');
+      // Tiene apoyos o pedidos en camino: se explica qué falta (el mensaje es largo para un aviso)
+      if (err.codigo === 'SUCURSAL_CON_PENDIENTES') await confirmar({ titulo: 'Todavía no se puede dar de baja', mensaje: err.message, boton: 'Entendido', botonNo: '' });
+      else aviso(err.message, 'error');
     }
   }
 });
