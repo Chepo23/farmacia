@@ -51,9 +51,9 @@ El jefe tiene cinco pestañas: **Inicio**, **Consultar**, **Movimientos**, **Cot
   Abajo, las alertas de la semana (por ejemplo, un inventario en el que faltó algo).
 - **Movimientos**: elige el día (hoy, ayer, 7 o 30 días), la sucursal y el tipo. Para ver solo un
   producto, escanéalo o escribe su nombre arriba.
-- **Más**: ventas y utilidad, cortes de caja, créditos de clientes (y lo **prestado a otras
-  farmacias**), inventario de las sucursales, **revisión semanal**, inventarios, registro de cambios,
-  **lista del inventario**, y también **Recibir** y **Contar**.
+- **Más**: ventas y utilidad, **recomendaciones** (qué pedir, ver abajo), **gastos** (ver abajo), cortes de caja, créditos de
+  clientes (y lo **prestado a otras farmacias**), inventario de las sucursales, **revisión semanal** (toca un turno para ver su detalle),
+  registro de cambios, **lista del inventario**, y también **Recibir** y **Contar**.
 - Al consultar un producto aparecen las farmacias: toca una para agregar el producto a su lista del
   inventario (o quitarlo).
 
@@ -65,6 +65,8 @@ La pestaña **Movimientos** aparece para los administradores (con los movimiento
 para el jefe, que además tiene **Resumen** y **Registro de cambios**:
 
 - **Resumen**: lo mismo que el Inicio del celular.
+- **Recomendaciones**: qué pedir y cómo se vende cada producto (ver abajo).
+- **Gastos**: lo que gasta cada farmacia, en qué se gasta más y lo que queda cada mes (ver abajo).
 - **Cortes**: los cortes de caja de todas las farmacias por fechas, con lo que faltó o sobró; **Ver**
   muestra el corte completo y **Reimprimir** saca su ticket en la impresora de esa computadora.
 - **Créditos**: los clientes que deben en cada farmacia, cuánto, su límite y su última compra y abono;
@@ -73,15 +75,96 @@ para el jefe, que además tiene **Resumen** y **Registro de cambios**:
   y quién las canceló). Si no hay internet, muestra solo lo de esa computadora y lo avisa.
 - **Movimientos**: fechas, sucursal, tipo, persona y producto. Debajo de los filtros sale cuántos
   movimientos y piezas hubo de cada tipo.
-- **Inventarios**: los de la mañana, la tarde y los completos; al elegir uno se ve producto por
-  producto lo que decía el sistema, lo que se contó, la diferencia, su valor y el motivo. Abajo se
-  arma la **lista del inventario** de cada farmacia.
+- **Inventarios**: los de la mañana y la tarde; al elegir uno se ve producto por producto lo que decía
+  el sistema, lo que se contó, la diferencia, su valor y el motivo. Abajo se arma la **lista del
+  inventario** de cada farmacia.
 - **Revisión semanal**: la hoja de la semana (ver abajo).
 - **Registro de cambios**: por fechas, sucursal, persona y tipo (por ejemplo, *solo alertas*).
 
 **Alertas**: venta cancelada, corte con faltante, cambio de precio, precio rebajado en una venta,
 apoyo que llegó con diferencias o cancelado ya enviado, cambio de rol de un usuario e inventario en el
 que faltó algo.
+
+---
+
+## Recomendaciones: qué pedir y cómo se vende cada producto
+
+Solo las ve el **jefe**: en el celular en **Más → Recomendaciones** y en la computadora en
+**Movimientos → Recomendaciones**. Arriba se elige la **farmacia** (todas juntas o una sola) y **para
+cuántos días** se quiere pedir (3 días, 1 semana, 15 días o 1 mes). Se puede buscar un producto o ver un
+solo departamento. Tiene cinco partes:
+
+- **Qué pedir**: lo que hay que pedir, con lo que se acaba primero hasta arriba. Cada producto dice
+  cuánto hay, cuánto se vende por semana, para cuántos días alcanza, cuánto pedir y cuánto cuesta. Abajo
+  de cada uno sale por qué: *se acaba*, *va subiendo*, *hubo un pico* (no pedir de más), *viene su
+  temporada*, *por su mínimo* o *otra farmacia tiene de sobra* (mejor pedirle un apoyo). Arriba sale el
+  costo aproximado de todo el pedido. Se puede **imprimir** (computadora) o **pasar a Excel**.
+- **Lo más vendido**: por piezas, en la semana pasada, las últimas 4 semanas, los últimos 3 meses o el
+  último año, y cuánto cambió contra el periodo anterior del mismo largo.
+- **Sube y baja**: lo que en las últimas 4 semanas se vendió bastante más (o menos) que en las 8 de antes.
+  Una semana suelta no cuenta: tiene que verse en varias semanas.
+- **No se mueve**: lo que tiene piezas y no se ha vendido en más de 2 meses, con el dinero parado a costo.
+  Si en otra farmacia sí se vende, lo dice: mejor mandárselo de apoyo que dejarlo ahí.
+- **Temporada**: lo que el año pasado se vendió bastante más en esta semana y las 3 que siguen, para
+  pedirlo antes de que se acabe.
+
+Al tocar un producto se ve **por qué** (en palabras), una **gráfica** de lo vendido cada semana (medio
+año, con la línea del año pasado; al tocar una semana sale su número) y lo de **cada farmacia**.
+
+**Cómo saca la cuenta** (para no pedir de más):
+
+1. **Lo normal**: lo vendido por semana en las últimas 8 semanas, **sin contar la semana más alta**. Así
+   una venta grande de un solo día (un pico) no infla el pedido.
+2. Si las últimas 4 semanas van claramente más arriba (o más abajo) que antes, la cuenta **sube (o
+   baja) poco a poco**: toma la mitad de lo normal y la mitad de lo reciente.
+3. Si el año pasado en estas fechas se vendió bastante más, se pide **al menos como el año pasado**.
+4. Para los días elegidos: lo que se espera vender **más un poco de colchón (20%)**, **menos lo que ya
+   hay**. Lo que casi no se vende, que no falte una pieza. Si el producto tiene **mínimo** y se vendió en
+   los últimos 3 meses, nunca menos que el mínimo (arriba de la lista dice cuántos se piden solo por
+   eso y cuánto cuestan).
+
+Sale de lo vendido cada semana: el historial de **Eleventa** de cada farmacia (se cargó al arrancar el
+sistema; sin los apoyos ni las mermas) y, desde que se usa el sistema, sus **ventas** (sin las
+canceladas). Por eso funciona desde el primer día.
+
+---
+
+## Gastos: lo que gasta cada farmacia y lo que queda
+
+**En cada farmacia**, cualquier cajero anota los gastos en la pestaña **Gastos** de la computadora: en qué
+se gastó (con sus palabras: *Luz*, *Garrafón de agua*, *Limpieza*…; al escribir se sugiere lo que ya se
+ha anotado antes), el monto, la fecha y cómo se pagó:
+
+- **Con dinero de la caja**: sale en el corte de hoy como salida de efectivo. Solo con la caja abierta y
+  si alcanza el efectivo.
+- **Aparte**: transferencia, tarjeta o dinero que no salió de la caja (por ejemplo, la luz pagada en el
+  banco). Se puede anotar con fecha de hasta un mes atrás.
+
+El pago de mercancía a un proveedor **no es un gasto**: sigue yendo en **Corte → Salida de efectivo**.
+
+Quien lo anotó (o un administrador) lo puede **cancelar** con un motivo: si salió de la caja, mientras no
+se haya hecho el corte; si se pagó aparte, dentro de los 7 días siguientes. Queda tachado en la lista y
+en el registro de cambios.
+
+**El jefe** los ve en el celular en **Más → Gastos** y en la computadora en **Movimientos → Gastos**.
+Arriba elige la **farmacia** (todas juntas o una sola) y el **periodo** (últimos 7 días, este mes, el mes
+pasado o este año):
+
+- Cuánto se gastó, cómo va **contra el periodo anterior** (por ejemplo, este mes contra los mismos días
+  del mes pasado), cuánto por día y cuántos gastos se anotaron.
+- **Lo que queda cada mes** (los últimos 12 meses): una gráfica con la **utilidad de las ventas** (lo
+  vendido menos lo que costó) y los **gastos** de cada mes; al tocar un mes sale lo que **queda** (la
+  utilidad menos los gastos). Abajo, lo mismo mes por mes. Las ventas cuentan desde que se usa el sistema.
+- **En qué se gasta más**: los gastos con la misma descripción se juntan (*Luz* y *luz* cuentan igual),
+  con cuántas veces y qué parte del total es cada uno.
+- **Por farmacia** (cuando se ven todas) y la **lista de los gastos**, con quién lo anotó.
+
+El jefe también puede **agregar un gasto** a una farmacia (por ejemplo, la renta o el contador, que paga
+él): no sale de ninguna caja. Los que agregó él los puede cancelar ahí mismo; los que anotó la farmacia se
+cancelan en su computadora.
+
+Los gastos de cada computadora suben a la central como las ventas: si no hay internet, se guardan y
+suben solos cuando vuelve.
 
 ---
 
@@ -108,31 +191,30 @@ del inventario**. Arriba se elige la farmacia; cada una tiene su propia lista.
 - **Desde Consultar** (celular): al escanear un producto aparecen las farmacias; toca una para
   agregarlo a su lista o quitarlo.
 - **Quitar**: el botón *Quitar* de cada producto, o *Quitar todos*.
-- **La tarde empieza a las…**: la hora en que cambia el turno (14:00 si no se cambia). Cada farmacia
-  puede tener la suya.
+- **La tarde empieza a las…**: sirve para saber si un conteo es de la mañana o de la tarde. Antes de
+  esa hora, en Contar sale el *Inventario de la mañana*; desde esa hora, el *de la tarde*. Va la hora
+  del cambio de turno de cada farmacia (14:00 si no se cambia); por ejemplo, 4:00 p.m. en la central y
+  1:00 p.m. en Jazmín. Como el de la mañana se cuenta temprano y el de la tarde ya tarde, basta con que
+  la hora quede entre los dos.
 - La pantalla dice cuántos productos tiene la lista y cuánto tarda contarla (unos 30 segundos por
   producto). Los cambios se ven desde el siguiente turno.
 
-### Inventario completo (todo o un departamento)
-
-Para contar **todos los productos** una sola vez (por ejemplo, al empezar a usar el sistema) o **un
-departamento** (un pasillo), en la misma pantalla de la lista elige *Todos los productos* o el
-departamento y toca **Empezar**. La farmacia lo ve en **Contar** junto al del turno y lo cuenta igual
-(a ciegas, con recuento y motivo). **Queda abierto hasta que lo terminen**, aunque tarde varios días; si
-se empezó por error, el jefe lo **cancela**. Solo puede haber uno abierto por farmacia.
+Desde la 1.0.15 ya no está el *inventario completo* (contar todos los productos una sola vez). La
+existencia inicial de una farmacia nueva se carga desde su archivo de Eleventa (lo hace el técnico) y lo
+de todos los días se corrige con la lista, el conteo libre de un estante o *Ajustar existencia*.
 
 ### En la sucursal (celular, pestaña Contar)
 
-1. Arriba aparece el inventario del turno (**Inventario de la mañana** o **de la tarde**) y, si el jefe
-   empezó uno, el **Inventario completo**. Toca **Empezar** (o **Seguir contando**).
+1. Arriba aparece el inventario del turno (**Inventario de la mañana** o **de la tarde**, según la hora).
+   Toca **Empezar** (o **Seguir contando**). No hace falta terminar el de la mañana para que salga el
+   de la tarde: a la hora de la tarde cambia solo, y el de la mañana se cierra con lo que se alcanzó a
+   contar.
 2. Escanea cada producto de la lista (o toca **Contar**) y escribe cuántas piezas hay, contando estante
    y bodega. **No se muestra lo que dice el sistema**: así se cuenta de verdad y no se "confirma".
 3. Si cuadra, se palomea. Si no, la app pide **contarlo otra vez**. Si el recuento tampoco cuadra,
    pide el **motivo** (caducado, dañado, no se encontró, se vendió sin registrar, error al recibir…).
 4. Al terminar toca **Terminar**. Si faltaron productos, quedan como *no contados*.
 
-En el inventario completo, como la lista es larga, se ve un departamento a la vez (arriba se elige
-cuál, con cuántos faltan de cada uno); al escanear un producto, la lista salta a su departamento.
 Se puede contar con la farmacia abierta: si se vende algo después de contarlo, el ajuste lo respeta.
 El conteo libre de un estante sigue abajo, como antes.
 
@@ -159,9 +241,13 @@ elige la farmacia y la semana (lunes a domingo; con las flechas se va a la anter
 - **Descargar (Excel)** (computadora): la misma hoja en un archivo que abre Excel.
 - **Marcar la semana como revisada**: queda anotado quién la revisó y cuándo (y en el registro de
   cambios).
+- **El detalle de un turno**: en el celular toca la tarjeta del turno (*Ver producto por producto*); en
+  la computadora, el título de su columna. Se ve lo que decía el sistema, lo que se contó, la diferencia,
+  su valor, el motivo y quién contó. La flecha de atrás regresa a la misma semana.
 
-Los inventarios que se quedaron *por autorizar* con la versión anterior se siguen revisando como antes
-desde **Inventarios** (nadie autoriza lo que él mismo contó).
+La Revisión semanal es para **revisar**, no para administrar: los conteos ya ajustaron la existencia al
+terminar. Si alguno dice **Falta ajustar** (por ejemplo, se fue el internet al terminarlo), en su detalle
+están **Aprobar ajuste** y **Rechazar** (nadie autoriza lo que él mismo contó).
 
 ### El conteo libre y "Ajustar existencia"
 
@@ -204,6 +290,22 @@ faltan por subir.
   la base central* y lo demás sigue funcionando.
 - Para las ventas, la central necesita además las tablas `cajas`, `ventas`, `venta_detalle`, `cortes`,
   `clientes` y `abonos` (también en `supabase/schema.sql`).
+- Desde la 1.0.16: la columna `rfc` de `sucursales` (el RFC de cada farmacia en su ticket), la tabla
+  `demanda_historica` (lo vendido por semana antes del sistema) y la función `recomendaciones_datos`
+  (junta en una sola consulta lo que usan las Recomendaciones; solo la llave secreta la puede usar).
+- Desde la 1.0.17: la tabla `gastos` (los de la computadora suben como las ventas, con su `clave`; los
+  que agrega el jefe llevan la clave `jefe:...`) y la función `resultado_por_mes` (lo vendido, su costo y
+  los gastos de cada farmacia por mes; solo la llave secreta la puede usar).
+- **Arranque con Eleventa** (lo que se hizo al empezar, y se repite **el día del cambio** con los
+  respaldos frescos de las farmacias): `node scripts/arrancar-con-eleventa.js` lee
+  `respaldos\arranque-farmacias.json` (cada farmacia con su archivo de Eleventa y los datos de su
+  ticket; no va en git) y muestra lo que haría; con `--aplicar` guarda un respaldo de la central y deja
+  la operación en cero, crea las farmacias que falten, agrega los productos que se movieron en el último
+  año o tienen piezas, iguala los precios con el Eleventa de la central, carga la existencia de cada
+  farmacia (sin las piezas "heredadas" de cuando su base se copió de otra) y lo vendido por semana.
+  **Solo antes de empezar a vender con el sistema**: con más de 10 ventas en la central no hace nada si
+  no se le agrega `--borrar-ventas`. Las computadoras ya registradas (cajas) se quedan; `--borrar-cajas`
+  solo si de verdad hay que borrarlas.
 - Después publica otra vez la función `movil` (ver [celular.md](celular.md)), sube la app del celular
   y actualiza el programa de cada computadora (versión 1.0.9 o más nueva).
 - Las ventas, cortes y abonos que ya estaban en una computadora antes de instalar la 1.0.8 no se suben

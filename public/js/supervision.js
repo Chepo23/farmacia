@@ -1,5 +1,6 @@
 // Movimientos (administradores y jefe): los movimientos de inventario como en Eleventa y el
-// inventario del día. El jefe además ve el resumen de todas las sucursales (con lo vendido hoy),
+// inventario del día. El jefe además ve el resumen de todas las sucursales (con lo vendido hoy), las
+// recomendaciones de qué pedir,
 // autoriza las diferencias del inventario del día, consulta y reimprime los cortes de todas las
 // farmacias, ve los créditos de clientes y el registro de cambios. Sus reportes de ventas de todas
 // las farmacias están en la pestaña Reportes.
@@ -37,11 +38,13 @@ function supFecha(texto) {
 const supDiaCorto = (dia) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
 
 function mostrarVistaSup(vista) {
-  const permitidas = supEsJefe() ? ['resumen', 'movimientos', 'conteos', 'semana', 'cortes', 'creditos', 'cambios'] : ['movimientos', 'conteos'];
+  const permitidas = supEsJefe() ? ['resumen', 'recomendaciones', 'gastos', 'movimientos', 'conteos', 'semana', 'cortes', 'creditos', 'cambios'] : ['movimientos', 'conteos'];
   Sup.vista = permitidas.includes(vista) ? vista : permitidas[0];
   document.querySelectorAll('.vista-sup').forEach((v) => { v.hidden = v.id !== `sup-${Sup.vista}`; });
   document.querySelectorAll('[data-vista-sup]').forEach((b) => b.classList.toggle('primario', b.dataset.vistaSup === Sup.vista));
   if (Sup.vista === 'resumen') cargarResumenSup();
+  if (Sup.vista === 'recomendaciones') cargarRecomendacionesSup();
+  if (Sup.vista === 'gastos') cargarGastosSup();
   if (Sup.vista === 'movimientos') cargarMovimientosSup();
   if (Sup.vista === 'conteos') cargarConteosSup();
   if (Sup.vista === 'semana') cargarSemanaSup();
@@ -60,6 +63,10 @@ async function prepararFiltrosSup() {
   for (const id of ['sup-mov-sucursal', 'sup-cam-sucursal', 'sup-cor-sucursal', 'sup-cre-sucursal']) document.getElementById(id).innerHTML = opcionesSucursal;
   for (const id of ['sup-mov-usuario', 'sup-cam-usuario']) document.getElementById(id).innerHTML = opcionesUsuario;
   document.getElementById('sup-mov-sucursal').hidden = !Sup.filtros.jefe;
+  document.getElementById('sup-gas-sucursal').innerHTML = '<option value="">Todas las farmacias</option>'
+    + Sup.filtros.sucursales.map((s) => `<option value="${s.id}">${escaparHtml(s.nombre)}</option>`).join('');
+  document.getElementById('sup-rec-sucursal').innerHTML = '<option value="">Todas las farmacias</option>'
+    + Sup.filtros.sucursales.map((s) => `<option value="${s.id}">${escaparHtml(s.nombre)}</option>`).join('');
   document.getElementById('sup-mov-desde').value = supDia(0);
   document.getElementById('sup-mov-hasta').value = supDia(0);
   document.getElementById('sup-cam-desde').value = supDia(-6);
@@ -301,7 +308,6 @@ function pintarListaSup() {
   const caja = document.getElementById('sup-lista');
   const deptos = (Sup.departamentos || []).map((d) => `<option value="${escaparHtml(d.nombre)}">${escaparHtml(d.nombre)}</option>`).join('');
   const otras = l.sucursales.filter((s) => s.id !== l.sucursal_id);
-  const c = l.completo;
   caja.innerHTML = `
     <div class="sup-lista-fila">
       <label>Farmacia <select class="entrada" id="sup-lista-sucursal">${l.sucursales.map((s) => `<option value="${s.id}" ${s.id === l.sucursal_id ? 'selected' : ''}>${escaparHtml(s.nombre)}</option>`).join('')}</select></label>
@@ -326,13 +332,7 @@ function pintarListaSup() {
         <td><button class="boton chico" type="button" data-lista-quitar-sup="${p.producto_id}">Quitar</button></td></tr>`).join('')
         || '<tr><td colspan="4">Todavía no hay productos. Búscalos arriba, agrega un departamento o márcalos al consultarlos en el celular.</td></tr>'}</tbody>
     </table></div>
-    ${l.total ? '<button class="boton chico peligro-suave" type="button" data-lista-sup="vaciar">Quitar todos</button>' : ''}
-    <h4>Inventario completo</h4>
-    ${c ? `<p>Hay uno abierto: <b>${escaparHtml(c.titulo)}</b>, ${c.contados} de ${c.productos} contados. La farmacia lo cuenta en el celular (Contar).</p>
-      <button class="boton chico" type="button" data-lista-sup="cancelar-completo" data-conteo-id="${c.id}">Cancelar el inventario completo</button>`
-    : `<p class="texto-suave">Para contar todos los productos (o un departamento) una sola vez. Se cuenta en el celular igual que la lista y queda abierto hasta que se termine.</p>
-      <div class="sup-lista-fila"><select class="entrada" id="sup-lista-completo"><option value="">Todos los productos</option>${deptos}</select>
-        <button class="boton chico primario" type="button" data-lista-sup="completo">Empezar inventario completo</button></div>`}`;
+    ${l.total ? '<button class="boton chico peligro-suave" type="button" data-lista-sup="vaciar">Quitar todos</button>' : ''}`;
 }
 
 async function buscarListaSup() {
@@ -411,28 +411,6 @@ async function accionListaSup(boton) {
       pintarListaSup();
       return;
     }
-    if (accion === 'completo') {
-      const depto = document.getElementById('sup-lista-completo').value;
-      const seguro = await confirmar({
-        titulo: 'Empezar inventario completo',
-        mensaje: `${l.sucursal} contará ${depto ? `todo el departamento ${depto}` : 'todos los productos que usan inventario'} en el celular (Contar), a ciegas como la lista. Las diferencias las autoriza un jefe.`,
-        boton: 'Empezar',
-      });
-      if (!seguro) return;
-      const c = await api('/api/conteos/completo', { method: 'POST', body: { sucursal_id: sucursal, departamento: depto } });
-      aviso(`Listo: ${c.productos} productos por contar`, 'exito');
-      cargarListaSup(sucursal);
-      cargarConteosSup();
-      return;
-    }
-    if (accion === 'cancelar-completo') {
-      const seguro = await confirmar({ titulo: 'Cancelar el inventario completo', mensaje: 'Lo que ya se contó no ajusta el inventario.', boton: 'Cancelarlo', peligro: true });
-      if (!seguro) return;
-      await api(`/api/conteos/${Number(boton.dataset.conteoId)}/cancelar`, { method: 'POST', body: {} });
-      aviso('Inventario completo cancelado', 'exito');
-      cargarListaSup(sucursal);
-      cargarConteosSup();
-    }
   } catch (error) {
     aviso(error.message, 'error');
   }
@@ -472,7 +450,6 @@ function pintarConteoSup() {
     </div>
     ${c.terminador ? `<p class="texto-suave">Terminó ${escaparHtml(c.terminador)}${c.cerrador ? ` · revisó ${escaparHtml(c.cerrador)}` : ''}${c.nota ? ` · ${escaparHtml(c.nota)}` : ''}</p>` : ''}
     ${puedeAutorizar ? '<p class="texto-suave">Al <b>aprobar</b> el inventario se ajusta por la diferencia (se respetan las ventas hechas después de contar). Al <b>rechazar</b> no se toca. Nadie autoriza lo que él mismo contó.</p>' : ''}
-    ${completo && c.turno === 'completo' && c.estado === 'abierto' ? `<button class="boton chico" type="button" data-lista-sup="cancelar-completo" data-conteo-id="${c.id}">Cancelar el inventario completo</button>` : ''}
     <div class="contenedor-tabla"><table class="tabla">
       <thead><tr>${puedeAutorizar ? '<th></th>' : ''}<th>Producto</th>${completo ? '<th class="num">Sistema</th>' : ''}<th class="num">Contado</th>${completo ? '<th class="num">Diferencia</th><th class="num">Valor</th>' : ''}<th>Motivo</th><th>Contó</th><th>Estado</th></tr></thead>
       <tbody>${[...diferencias, ...resto].map((r) => {
@@ -611,7 +588,7 @@ function pintarSemanaSup() {
     ${sinHacer.length ? `<div class="franja-aviso error sup-sem-sin-hacer"><b>No se contó:</b> ${sinHacer.map((x) => `${escaparHtml(supDiaCorto(x.fecha))} ${SUP_TURNO[x.turno].toLowerCase()}`).join(' · ')}</div>` : ''}
     ${h.conteos.length ? `
     <div class="contenedor-tabla sup-semana-tabla"><table class="tabla tabla-semana">
-      <thead><tr><th class="sem-producto">Producto</th>${columnas.map((c) => `<th class="sem-col ${c.estado}">${escaparHtml(supDiaCorto(c.dia))}<b>${SUP_TURNO[c.turno] || c.turno}</b>
+      <thead><tr><th class="sem-producto">Producto</th>${columnas.map((c) => `<th class="sem-col ${c.estado}${c.estado === 'hecho' && c.conteo ? ' sem-col-clic" data-conteo="' + c.conteo.id + '" title="Ver el detalle de este inventario' : ''}">${escaparHtml(supDiaCorto(c.dia))}<b>${SUP_TURNO[c.turno] || c.turno}</b>
         <small>${c.estado === 'hecho' && c.conteo ? `${escaparHtml(supHoraDe(c.conteo.inicio))} · ${escaparHtml(c.conteo.contaron.join(', '))}` : c.estado === 'pendiente' ? 'Pendiente' : 'No se hizo'}</small></th>`).join('')}
         <th class="sem-col">Semana</th></tr></thead>
       <tbody>${h.productos.map((p) => `<tr><td class="sem-producto">${escaparHtml(p.descripcion)}<small>${escaparHtml(p.departamento || '')}</small></td>
@@ -625,7 +602,8 @@ function pintarSemanaSup() {
         ${pieFila('Desde', (c) => `<small>${c.periodo_desde ? escaparHtml(supFecha(c.periodo_desde)) : '—'}</small>`)}
       </tfoot>
     </table></div>
-    <p class="texto-suave">Verde: cuadró · rojo: faltaron (el número chico es la diferencia) · azul: sobraron · —: no se contó. Pasa el mouse sobre una casilla para ver lo que decía el sistema, el motivo y quién contó.
+    <p class="texto-suave">Verde: cuadró · rojo: faltaron (el número chico es la diferencia) · azul: sobraron · —: no se contó. Pasa el mouse sobre una casilla para ver lo que decía el sistema, el motivo y quién contó;
+      haz clic en el título de un turno para ver su detalle completo.
       Cada conteo revisa lo que pasó desde el conteo anterior; la existencia ya quedó ajustada a lo contado.</p>
     <h3>Diferencias de la semana (${diferencias.length})</h3>
     <div class="contenedor-tabla"><table class="tabla">
@@ -857,8 +835,10 @@ document.getElementById('seccion-movimientos').addEventListener('click', async (
   }
   const conteo = e.target.closest('[data-conteo]');
   if (conteo) {
-    if (Sup.vista !== 'conteos') mostrarVistaSup('conteos');
-    abrirConteoSup(Number(conteo.dataset.conteo));
+    const desdeOtraVista = Sup.vista !== 'conteos';
+    if (desdeOtraVista) mostrarVistaSup('conteos');
+    await abrirConteoSup(Number(conteo.dataset.conteo));
+    if (desdeOtraVista) document.getElementById('sup-conteo-detalle').scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
   const lista = e.target.closest('[data-lista]');
@@ -894,4 +874,393 @@ document.addEventListener('app:listo', () => {
   if (!supEsJefe()) return;
   revisarAvisoSup();
   setInterval(revisarAvisoSup, 300000);
+});
+
+// ---------- Recomendaciones (solo el jefe): qué pedir y cómo se vende cada producto ----------
+// Las cuentas las hace la central (supabase/functions/movil/recomendaciones.mjs); aquí se filtran y se muestran.
+const SupRec = { seccion: 'pedir', datos: null };
+const SUP_REC_DIAS = { 3: '3 días', 7: '1 semana', 15: '15 días', 30: '1 mes' };
+const SUP_REC_PERIODOS = { 1: 'la semana pasada', 4: 'las últimas 4 semanas', 13: 'los últimos 3 meses', 52: 'el último año' };
+const SUP_REC_ETIQUETAS = {
+  agotado: ['Agotado', 'cancelado'], se_acaba: ['Se acaba', 'cancelado'], sube: ['Va subiendo', 'recibido'], baja: ['Va bajando', 'enviado'],
+  pico: ['Hubo un pico: no pedir de más', 'enviado'], temporada: ['Viene su temporada', 'borrador'], minimo: ['Por su mínimo', ''],
+};
+const supRecSinAcentos = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const supRecNumero = (n) => {
+  const x = Math.round((Number(n) || 0) * 10) / 10;
+  return Number.isInteger(x) ? x.toLocaleString('es-MX') : x.toFixed(1);
+};
+const supRecEtiqueta = (e) => {
+  const [texto, clase] = SUP_REC_ETIQUETAS[e] || [e, ''];
+  return `<span class="chip ${clase}">${texto}</span>`;
+};
+
+function supRecAlcanza(p) {
+  if (!(p.hay > 0)) return 'No hay';
+  if (p.alcanza == null) return 'Alcanza';
+  if (p.alcanza < 1) return 'Menos de un día';
+  if (p.alcanza > 90) return 'Más de 3 meses';
+  return `${p.alcanza} día${p.alcanza === 1 ? '' : 's'}`;
+}
+
+function parametrosSupRec(extra = {}) {
+  return new URLSearchParams({
+    sucursal_id: document.getElementById('sup-rec-sucursal').value || 'todas',
+    dias: document.getElementById('sup-rec-dias').value,
+    periodo: document.getElementById('sup-rec-periodo').value,
+    ...extra,
+  });
+}
+
+async function cargarRecomendacionesSup({ fresco = false } = {}) {
+  const cuerpo = document.getElementById('sup-rec-cuerpo');
+  // Mientras llega lo nuevo se queda lo de antes, más tenue
+  if (SupRec.datos) document.getElementById('sup-recomendaciones').classList.add('sup-recargando');
+  else cuerpo.innerHTML = '<tr><td colspan="9" class="texto-suave">Cargando…</td></tr>';
+  try {
+    SupRec.datos = await api(`/api/recomendaciones?${parametrosSupRec(fresco ? { fresco: '1' } : {})}`);
+  } catch (error) {
+    SupRec.datos = null;
+    document.getElementById('sup-rec-cabeza').innerHTML = '';
+    document.getElementById('sup-rec-resumen').hidden = true;
+    document.getElementById('sup-rec-explicacion').textContent = '';
+    cuerpo.innerHTML = `<tr><td colspan="9" class="texto-suave">${escaparHtml(error.message)}</td></tr>`;
+    return;
+  } finally {
+    document.getElementById('sup-recomendaciones').classList.remove('sup-recargando');
+  }
+  const depto = document.getElementById('sup-rec-depto');
+  const elegido = depto.value;
+  depto.innerHTML = `<option value="">Todos los departamentos</option>${SupRec.datos.departamentos.map((x) => `<option value="${escaparHtml(x)}">${escaparHtml(x)}</option>`).join('')}`;
+  depto.value = SupRec.datos.departamentos.includes(elegido) ? elegido : '';
+  pintarRecomendacionesSup();
+}
+
+function filtrarSupRec(lista) {
+  const palabras = supRecSinAcentos(document.getElementById('sup-rec-buscar').value).split(/\s+/).filter(Boolean);
+  const depto = document.getElementById('sup-rec-depto').value;
+  return lista.filter((p) => (!depto || p.departamento === depto) && palabras.every((w) => supRecSinAcentos(p.descripcion).includes(w)));
+}
+
+// Cada parte: sus columnas, sus renglones (en la pantalla y para Excel), su resumen y su explicación
+function seccionSupRec(d) {
+  const sucursal = escaparHtml(d.sucursal);
+  const cambio = (p) => (p.cambio == null ? (p.antes === 0 ? 'Nuevo' : '') : `${p.cambio >= 0 ? '+' : '−'}${Math.abs(p.cambio)}%`);
+  switch (SupRec.seccion) {
+    case 'vendidos': {
+      const lista = filtrarSupRec(d.mas_vendidos);
+      return {
+        titulo: `Lo más vendido · ${SUP_REC_PERIODOS[d.periodo]}`,
+        explicacion: `Por piezas vendidas en ${sucursal} en ${SUP_REC_PERIODOS[d.periodo]}${d.periodo < 52 ? ', y cuánto cambió contra el periodo anterior del mismo largo' : ''}. La venta es aproximada, con el precio de hoy.`,
+        columnas: ['#', 'Producto', 'Departamento', ['Piezas', 'num'], ['Antes', 'num'], ['Cambio', 'num'], ['Venta aprox.', 'num']],
+        lista,
+        celdas: (p, i) => [i + 1, p.descripcion, p.departamento, supRecNumero(p.piezas), p.antes == null ? '—' : supRecNumero(p.antes), cambio(p), dinero(p.venta_aprox)],
+      };
+    }
+    case 'tendencia': {
+      const lista = [...filtrarSupRec(d.sube).map((p) => ({ ...p, va: 'sube' })), ...filtrarSupRec(d.baja).map((p) => ({ ...p, va: 'baja' }))];
+      return {
+        titulo: 'Lo que sube y lo que baja',
+        explicacion: `Lo que se vendió las últimas 4 semanas contra las 8 de antes, en ${sucursal}. Solo lo que cambió de verdad, no una semana suelta.`,
+        columnas: ['Producto', 'Departamento', 'Va', ['Últimas 4 semanas', 'num'], ['Antes', 'num'], ['Cambio', 'num'], ['Hay', 'num']],
+        lista,
+        celdas: (p) => [p.descripcion, p.departamento, { html: supRecEtiqueta(p.va), texto: p.va === 'sube' ? 'Va subiendo' : 'Va bajando' },
+          `${supRecNumero(p.reciente)} por semana`, `${supRecNumero(p.previo)} por semana`, cambio(p), supRecNumero(p.hay)],
+      };
+    }
+    case 'quieto': {
+      const lista = filtrarSupRec(d.sin_movimiento.productos);
+      const sinFiltro = !document.getElementById('sup-rec-buscar').value.trim() && !document.getElementById('sup-rec-depto').value;
+      return {
+        titulo: 'Lo que no se mueve',
+        explicacion: 'Tienen piezas pero no se han vendido en más de 2 meses. No conviene pedirlos; si en otra farmacia sí se venden, mejor mándaselos de apoyo.',
+        resumen: [['Productos parados', sinFiltro ? d.sin_movimiento.total : lista.length], ['Dinero parado (a costo)', dinero(sinFiltro ? d.sin_movimiento.valor : lista.reduce((t, p) => t + p.valor, 0))]],
+        columnas: ['Producto', 'Departamento', 'Farmacia', ['Hay', 'num'], ['A costo', 'num'], 'Última venta', 'Se vende en'],
+        lista,
+        celdas: (p) => [p.descripcion, p.departamento, p.sucursal, supRecNumero(p.hay), dinero(p.valor),
+          p.ultima_venta == null ? 'Más de un año' : `Hace ${p.ultima_venta} semanas`,
+          p.se_vende_en.map((o) => `${o.sucursal}: ${supRecNumero(o.por_semana)} por semana`).join('; ')],
+      };
+    }
+    case 'temporada': {
+      const lista = filtrarSupRec(d.temporada);
+      return {
+        titulo: 'Viene su temporada',
+        explicacion: 'Lo que el año pasado se vendió bastante más en esta semana y las 3 que siguen. Para pedirlo antes de que se acabe.',
+        columnas: ['Producto', 'Departamento', ['El año pasado', 'num'], ['Antes', 'num'], ['Ahora', 'num'], ['Hay', 'num'], ['Pedir', 'num']],
+        lista,
+        celdas: (p) => [p.descripcion, p.departamento, `${supRecNumero(p.anio_pasado)} por semana`, `${supRecNumero(p.antes)} por semana`,
+          `${supRecNumero(p.normal)} por semana`, supRecNumero(p.hay), p.pedir || '—'],
+      };
+    }
+    default: {
+      const lista = filtrarSupRec(d.pedir.productos);
+      return {
+        titulo: `Qué pedir para ${SUP_REC_DIAS[d.dias]}`,
+        explicacion: `Lo que se espera vender en ${SUP_REC_DIAS[d.dias]} en ${sucursal}, con un poco de colchón, menos lo que ya hay. Una semana rara no cuenta.${(() => {
+          const deMinimo = lista.filter((p) => p.etiquetas.includes('minimo'));
+          return deMinimo.length ? ` De esos, <b>${deMinimo.length}</b> son solo para completar su mínimo (${dinero(deMinimo.reduce((t, p) => t + p.importe, 0))}).` : '';
+        })()}`,
+        resumen: [['Productos por pedir', lista.length], ['Piezas', supRecNumero(lista.reduce((t, p) => t + p.pedir, 0))], ['Costo aproximado', dinero(lista.reduce((t, p) => t + p.importe, 0))]],
+        columnas: ['Producto', 'Departamento', ['Hay', 'num'], ['Por semana', 'num'], 'Alcanza', ['Pedir', 'num'], ['Costo', 'num'], 'Por qué'],
+        lista,
+        celdas: (p) => [p.descripcion, p.departamento, supRecNumero(p.hay), supRecNumero(p.por_semana), supRecAlcanza(p),
+          { html: `<b>${supRecNumero(p.pedir)}</b>`, texto: p.pedir }, dinero(p.importe),
+          {
+            html: `<span class="sup-rec-notas">${p.etiquetas.map(supRecEtiqueta).join('')}${p.otra ? `<span class="texto-suave">${escaparHtml(p.otra.sucursal)} tiene ${supRecNumero(p.otra.sobra)} de sobra</span>` : ''}</span>`,
+            texto: [...p.etiquetas.map((e) => (SUP_REC_ETIQUETAS[e] || [e])[0]), p.otra ? `${p.otra.sucursal} tiene ${p.otra.sobra} de sobra` : ''].filter(Boolean).join('; '),
+          }],
+      };
+    }
+  }
+}
+
+function pintarRecomendacionesSup() {
+  const d = SupRec.datos;
+  document.querySelectorAll('[data-sup-rec]').forEach((b) => {
+    const activa = b.dataset.supRec === SupRec.seccion;
+    b.classList.toggle('primario', activa);
+    b.setAttribute('aria-selected', activa ? 'true' : 'false');
+  });
+  document.getElementById('sup-rec-periodo').hidden = SupRec.seccion !== 'vendidos';
+  if (!d) return;
+  const s = seccionSupRec(d);
+  const resumen = document.getElementById('sup-rec-resumen');
+  resumen.hidden = !s.resumen;
+  resumen.innerHTML = (s.resumen || []).map(([titulo, valor]) => `<span><small>${titulo}</small><b>${valor}</b></span>`).join('');
+  document.getElementById('sup-rec-explicacion').innerHTML = s.explicacion;
+  document.getElementById('sup-rec-cabeza').innerHTML = `<tr>${s.columnas.map((c) => (Array.isArray(c) ? `<th class="${c[1]}">${c[0]}</th>` : `<th>${c}</th>`)).join('')}</tr>`;
+  const numericas = s.columnas.map((c) => Array.isArray(c) && c[1] === 'num');
+  const celda = (v, i) => {
+    const contenido = v && typeof v === 'object' ? v.html : escaparHtml(v ?? '');
+    return `<td${numericas[i] ? ' class="num"' : ''}>${contenido}</td>`;
+  };
+  const vacios = { pedir: 'Nada que pedir: con lo que hay alcanza.', vendidos: 'No hubo ventas en ese periodo.', tendencia: 'Nada cambió de verdad.', quieto: 'Todo lo que hay se ha vendido en los últimos 2 meses.', temporada: 'Nada de temporada en estas semanas.' };
+  document.getElementById('sup-rec-cuerpo').innerHTML = s.lista.map((p, i) => `<tr class="fila-clic" data-rec-producto="${p.id}">${s.celdas(p, i).map(celda).join('')}</tr>`).join('')
+    || `<tr><td colspan="${s.columnas.length}" class="texto-suave">${vacios[SupRec.seccion] || 'Sin datos'}</td></tr>`;
+}
+
+async function verRecomendacionSup(id) {
+  let d;
+  try {
+    d = await api(`/api/recomendaciones/producto/${id}?${parametrosSupRec()}`);
+  } catch (error) {
+    aviso(error.message, 'error');
+    return;
+  }
+  const m = d.metricas;
+  const modal = abrirModal(`
+    <h3>${escaparHtml(d.producto.descripcion)}</h3>
+    <p class="texto-suave">${escaparHtml(d.sucursal)} · ${escaparHtml(d.producto.departamento || 'Sin departamento')} · pedir para ${SUP_REC_DIAS[d.dias]}</p>
+    <div class="sup-datos">
+      <span><small>Pedir</small><b>${m.pedir ? supRecNumero(m.pedir) : 'Nada'}</b></span>
+      <span><small>Hay</small><b>${supRecNumero(m.hay)}</b></span>
+      <span><small>Se vende por semana</small><b>${supRecNumero(m.por_semana)}</b></span>
+      <span><small>Alcanza</small><b>${escaparHtml(supRecAlcanza(m))}</b></span>
+    </div>
+    ${m.etiquetas.length ? `<div class="sup-chips">${m.etiquetas.map(supRecEtiqueta).join('')}</div>` : ''}
+    <p class="sup-rec-explicacion">${escaparHtml(d.explicacion)}</p>
+    <div class="sup-rec-detalle">
+      ${GraficaSemanas.html(d.semanas)}
+      <div class="contenedor-tabla"><table class="tabla">
+        <thead><tr><th>Farmacia</th><th class="num">Hay</th><th class="num">Por semana</th><th>Alcanza</th><th class="num">Pedir</th></tr></thead>
+        <tbody>${d.farmacias.map((f) => `<tr><td>${escaparHtml(f.sucursal)}</td><td class="num">${supRecNumero(f.hay)}</td><td class="num">${supRecNumero(f.por_semana)}</td>
+          <td>${escaparHtml(supRecAlcanza(f))}${f.por_minimo ? ` · su mínimo es ${supRecNumero(f.minimo)}` : ''}</td><td class="num">${f.pedir ? `<b>${supRecNumero(f.pedir)}</b>` : '—'}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>
+    <div class="acciones"><button class="boton" data-cerrar type="button">Cerrar</button></div>`);
+  modal.classList.add('grande');
+  GraficaSemanas.activar(modal);
+  modal.querySelector('[data-cerrar]').addEventListener('click', cerrarModal);
+}
+
+function textoSupRec(v) {
+  return v && typeof v === 'object' ? v.texto : v;
+}
+
+function excelRecomendacionesSup() {
+  const d = SupRec.datos;
+  if (!d) return;
+  const s = seccionSupRec(d);
+  const celda = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lineas = [
+    [s.titulo, d.sucursal, `al ${d.hoy}`],
+    [],
+    s.columnas.map((c) => (Array.isArray(c) ? c[0] : c)),
+    ...s.lista.map((p, i) => s.celdas(p, i).map(textoSupRec)),
+  ];
+  const texto = `\ufeff${lineas.map((l) => l.map(celda).join(',')).join('\r\n')}`;
+  const enlace = document.createElement('a');
+  enlace.href = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
+  enlace.download = `recomendaciones-${SupRec.seccion}-${d.hoy}.csv`;
+  document.body.append(enlace);
+  enlace.click();
+  enlace.remove();
+  setTimeout(() => URL.revokeObjectURL(enlace.href), 4000);
+}
+
+function imprimirRecomendacionesSup() {
+  const d = SupRec.datos;
+  if (!d) return;
+  const s = seccionSupRec(d);
+  const columnas = s.columnas.map((c) => (Array.isArray(c) ? c : [c, '']));
+  Impresion.documento(`
+    ${Impresion.cabeceraDocumento(escaparHtml(s.titulo), `<div>${escaparHtml(d.sucursal)}</div><div>Al ${escaparHtml(supDiaCorto(d.hoy))}</div>`)}
+    ${s.resumen ? `<p class="doc-nota">${s.resumen.map(([t, v]) => `${t}: <b>${escaparHtml(String(v))}</b>`).join(' · ')}</p>` : ''}
+    <table class="doc-tabla">
+      <thead><tr>${columnas.map(([t, clase]) => `<th class="${clase}">${t}</th>`).join('')}</tr></thead>
+      <tbody>${s.lista.map((p, i) => `<tr>${s.celdas(p, i).map((v, j) => `<td class="${columnas[j][1]}">${escaparHtml(String(textoSupRec(v) ?? ''))}</td>`).join('')}</tr>`).join('')
+        || `<tr><td colspan="${columnas.length}">Sin datos</td></tr>`}</tbody>
+    </table>`);
+}
+
+document.querySelectorAll('[data-sup-rec]').forEach((b) => b.addEventListener('click', () => {
+  SupRec.seccion = b.dataset.supRec;
+  pintarRecomendacionesSup();
+}));
+for (const id of ['sup-rec-sucursal', 'sup-rec-dias', 'sup-rec-periodo']) {
+  document.getElementById(id).addEventListener('change', () => cargarRecomendacionesSup());
+}
+document.getElementById('sup-rec-depto').addEventListener('change', pintarRecomendacionesSup);
+let supRecEspera = null;
+document.getElementById('sup-rec-buscar').addEventListener('input', () => {
+  clearTimeout(supRecEspera);
+  supRecEspera = setTimeout(pintarRecomendacionesSup, 200);
+});
+document.getElementById('sup-rec-actualizar').addEventListener('click', () => cargarRecomendacionesSup({ fresco: true }));
+document.getElementById('sup-rec-excel').addEventListener('click', excelRecomendacionesSup);
+document.getElementById('sup-rec-imprimir').addEventListener('click', imprimirRecomendacionesSup);
+document.getElementById('sup-rec-cuerpo').addEventListener('click', (e) => {
+  const fila = e.target.closest('[data-rec-producto]');
+  if (fila) verRecomendacionSup(Number(fila.dataset.recProducto));
+});
+
+// ---------- Gastos de todas las farmacias (solo el jefe): la estadística y lo que queda de cada mes ----------
+// Las cuentas están en supabase/functions/movil/gastos.mjs, las mismas que usa el celular.
+const SupGas = { datos: null };
+const supGasMes = (mes) => {
+  const texto = new Date(`${mes.slice(0, 7)}-15T12:00:00`).toLocaleDateString('es-MX', { month: 'short', year: 'numeric' }).replace('.', '');
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+};
+function supGasFecha(texto) {
+  const fecha = new Date(texto);
+  if (Number.isNaN(fecha.getTime())) return String(texto || '');
+  return fecha.toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+async function cargarGastosSup() {
+  const cuerpo = document.getElementById('sup-gas-cuerpo');
+  if (SupGas.datos) document.getElementById('sup-gastos').classList.add('sup-recargando');
+  else cuerpo.innerHTML = '<tr><td colspan="7" class="texto-suave">Cargando…</td></tr>';
+  const parametros = new URLSearchParams({
+    sucursal_id: document.getElementById('sup-gas-sucursal').value || 'todas',
+    periodo: document.getElementById('sup-gas-periodo').value,
+  });
+  try {
+    SupGas.datos = await api(`/api/gastos-central/resumen?${parametros}`);
+  } catch (error) {
+    SupGas.datos = null;
+    document.getElementById('sup-gas-datos').innerHTML = '';
+    document.getElementById('sup-gas-grafica').innerHTML = '';
+    for (const id of ['sup-gas-meses', 'sup-gas-mas', 'sup-gas-sucursales']) document.getElementById(id).innerHTML = '';
+    cuerpo.innerHTML = `<tr><td colspan="7" class="texto-suave">${escaparHtml(error.message)}</td></tr>`;
+    return;
+  } finally {
+    document.getElementById('sup-gastos').classList.remove('sup-recargando');
+  }
+  pintarGastosSup();
+}
+
+function pintarGastosSup() {
+  const d = SupGas.datos;
+  const cambio = d.cambio == null ? '—' : `${d.cambio > 0 ? '+' : d.cambio < 0 ? '−' : ''}${Math.abs(d.cambio)}%`;
+  document.getElementById('sup-gas-datos').innerHTML = `
+    <span><small>Gastos · ${escaparHtml(d.periodo.texto.toLowerCase())}</small><b>${dinero(d.total)}</b></span>
+    <span><small>Contra el periodo anterior</small><b class="${d.cambio > 0 ? 'texto-rojo' : ''}">${cambio}</b></span>
+    <span><small>Por día</small><b>${dinero(d.por_dia)}</b></span>
+    <span><small>Gastos anotados</small><b>${d.num}</b></span>`;
+  const meses = d.resultado;
+  const grafica = document.getElementById('sup-gas-grafica');
+  grafica.innerHTML = GraficaSemanas.htmlMeses(meses);
+  GraficaSemanas.activar(grafica);
+  document.getElementById('sup-gas-meses').innerHTML = [...meses].reverse().map((m) => `<tr>
+      <td style="white-space:nowrap">${escaparHtml(supGasMes(m.mes))}</td><td class="num">${dinero(m.ventas)}</td><td class="num">${dinero(m.costo)}</td>
+      <td class="num">${dinero(m.utilidad)}</td><td class="num">${dinero(m.gastos)}</td>
+      <td class="num"><b class="${m.queda < 0 ? 'texto-rojo' : ''}">${dinero(m.queda)}</b></td></tr>`).join('');
+  document.getElementById('sup-gas-mas').innerHTML = d.lo_mas.map((x) => `<tr>
+      <td>${escaparHtml(x.descripcion)}</td><td class="num">${x.veces}</td><td class="num">${dinero(x.total)}</td>
+      <td class="num">${d.total ? Math.round((x.total / d.total) * 100) : 0}%</td></tr>`).join('')
+    || '<tr><td colspan="4" class="texto-suave">Sin gastos en estos días</td></tr>';
+  document.getElementById('sup-gas-sucursales').innerHTML = d.por_sucursal.map((s) => `<tr>
+      <td>${escaparHtml(s.sucursal)}</td><td class="num">${s.num}</td><td class="num">${dinero(s.total)}</td></tr>`).join('')
+    || '<tr><td colspan="3" class="texto-suave">Sin gastos en estos días</td></tr>';
+  document.getElementById('sup-gas-cuerpo').innerHTML = d.gastos.map((g) => `<tr class="${g.cancelado ? 'fila-cancelada' : ''}">
+      <td style="white-space:nowrap">${escaparHtml(supGasFecha(g.fecha))}</td><td>${escaparHtml(g.sucursal)}</td>
+      <td>${escaparHtml(g.descripcion)}${g.cancelado ? `<small class="texto-suave"> · cancelado${g.motivo_cancelacion ? `: ${escaparHtml(g.motivo_cancelacion)}` : ''}</small>` : ''}</td>
+      <td class="num">${dinero(g.monto)}</td><td>${g.forma_pago === 'caja' ? 'Con dinero de la caja' : 'Aparte'}</td>
+      <td>${escaparHtml(g.usuario)}${g.lo_agrego_el_jefe ? ' <small class="texto-suave">(jefe)</small>' : ''}</td>
+      <td>${g.se_puede_cancelar ? `<button class="boton chico peligro-suave" data-cancelar-gasto-sup="${g.id}">Cancelar</button>` : ''}</td></tr>`).join('')
+    || '<tr><td colspan="7" class="texto-suave">No hay gastos en estos días.</td></tr>';
+}
+
+function agregarGastoSup() {
+  const d = SupGas.datos;
+  const sucursales = (d && d.sucursales) || (Sup.filtros?.sucursales || []);
+  const hoy = (d && d.hoy) || supDia(0);
+  const elegida = document.getElementById('sup-gas-sucursal').value;
+  const modal = abrirModal(`
+    <h3>Agregar un gasto</h3>
+    <label>Farmacia
+      <select id="gas-sucursal">${sucursales.map((s) => `<option value="${s.id}" ${String(s.id) === elegida ? 'selected' : ''}>${escaparHtml(s.nombre)}</option>`).join('')}</select>
+    </label>
+    <label>¿En qué se gastó? <input type="text" id="gas-descripcion" list="gas-sugerencias" maxlength="150" placeholder="Por ejemplo: Renta, Contador, Luz…"></label>
+    <datalist id="gas-sugerencias">${((d && d.descripciones) || []).map((x) => `<option value="${escaparHtml(x)}"></option>`).join('')}</datalist>
+    <div class="fila">
+      <label>Monto <input type="number" id="gas-monto" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+      <label>Fecha <input type="date" id="gas-fecha" value="${hoy}" max="${hoy}"></label>
+    </div>
+    <p class="texto-suave">No sale de ninguna caja. Queda como gasto de esa farmacia.</p>
+    <div id="gas-error" class="mensaje-error" hidden></div>
+    <div class="pie">
+      <button class="boton" id="gas-cancelar">Cancelar</button>
+      <button class="boton primario" id="gas-guardar">Guardar gasto</button>
+    </div>`);
+  modal.querySelector('#gas-cancelar').addEventListener('click', cerrarModal);
+  modal.querySelector('#gas-guardar').addEventListener('click', async () => {
+    const error = modal.querySelector('#gas-error');
+    try {
+      await api('/api/gastos-central', {
+        method: 'POST',
+        body: {
+          sucursal_id: Number(modal.querySelector('#gas-sucursal').value), descripcion: modal.querySelector('#gas-descripcion').value,
+          monto: modal.querySelector('#gas-monto').value, fecha: modal.querySelector('#gas-fecha').value,
+        },
+      });
+      cerrarModal();
+      aviso('Gasto guardado', 'exito');
+      cargarGastosSup();
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+  });
+}
+
+document.getElementById('sup-gas-agregar').addEventListener('click', agregarGastoSup);
+document.getElementById('sup-gas-actualizar').addEventListener('click', cargarGastosSup);
+for (const id of ['sup-gas-sucursal', 'sup-gas-periodo']) document.getElementById(id).addEventListener('change', cargarGastosSup);
+document.getElementById('sup-gas-cuerpo').addEventListener('click', async (e) => {
+  const boton = e.target.closest('[data-cancelar-gasto-sup]');
+  if (!boton) return;
+  const g = SupGas.datos.gastos.find((x) => x.id === Number(boton.dataset.cancelarGastoSup));
+  if (!g) return;
+  const confirmado = await confirmar({ titulo: 'Cancelar gasto', mensaje: `${dinero(g.monto)} · ${g.descripcion} (${g.sucursal})`, boton: 'Cancelar el gasto', botonNo: 'No', peligro: true });
+  if (!confirmado) return;
+  try {
+    await api(`/api/gastos-central/${g.id}/cancelar`, { method: 'POST', body: {} });
+    aviso('Gasto cancelado', 'exito');
+    cargarGastosSup();
+  } catch (err) {
+    aviso(err.message, 'error');
+  }
 });

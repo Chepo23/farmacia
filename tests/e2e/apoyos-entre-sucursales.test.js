@@ -108,12 +108,14 @@ test('apoyos entre cualquier farmacia', async (t) => {
   await t.test('el jefe ve en el registro de cambios quién mandó cada apoyo', async () => {
     await esperarQue(() => central.db.prepare("SELECT COUNT(*) AS n FROM bitacora WHERE tipo = 'apoyo_enviado'").get().n >= 4, 'el registro de cambios');
     const enviados = central.db.prepare("SELECT sucursal_id, descripcion FROM bitacora WHERE tipo = 'apoyo_enviado' ORDER BY id").all();
-    assert.deepEqual(enviados.map((b) => [b.sucursal_id, b.descripcion]), [
-      [2, 'Folio 1 a Farmacia Central: 1 producto(s), 1 pieza(s)'],
-      [2, 'Folio 2 a Sucursal Sur: 1 producto(s), 2 pieza(s)'],
-      [2, 'Folio 3 a Sucursal Sur: 1 producto(s), 1 pieza(s)'],
-      [1, 'Folio 1 a Sucursal Norte: 1 producto(s), 1 pieza(s)'],
+    // Cada computadora sube su registro por su lado (a los 1.5 s): el orden entre farmacias depende de eso
+    const de = (sucursal) => enviados.filter((b) => b.sucursal_id === sucursal).map((b) => b.descripcion);
+    assert.deepEqual(de(2), [
+      'Folio 1 a Farmacia Central: 1 producto(s), 1 pieza(s)',
+      'Folio 2 a Sucursal Sur: 1 producto(s), 2 pieza(s)',
+      'Folio 3 a Sucursal Sur: 1 producto(s), 1 pieza(s)',
     ]);
+    assert.deepEqual(de(1), ['Folio 1 a Sucursal Norte: 1 producto(s), 1 pieza(s)']);
   });
 
   assert.deepEqual(nube.errores, []);

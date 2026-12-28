@@ -27,13 +27,16 @@ Usuario inicial: **admin** / contraseña: **admin**
 - **Venta (F2)** — pantalla principal. Escanea el código de barras o escribe y presiona Enter.
   - `3*código` agrega 3 piezas de golpe.
   - **F3** busca producto por nombre, **F12** cobra, **F4** cancela la venta (pregunta antes), **Supr** quita el renglón,
-    **F11** precio de mayoreo, **Ins** artículo común (algo que no está en el catálogo).
+    **F11** precio de mayoreo en el renglón seleccionado (otra vez F11 lo quita), **Ins** artículo común
+    (algo que no está en el catálogo).
   - **Doble clic en el precio**: cambiarlo solo en esa venta (o un % de descuento), nunca abajo del costo;
     queda en el registro de cambios para el jefe.
-  - **Cóctel (F10)**: las ampolletas, la jeringa y la aguja que se usaron se cobran juntas al precio del
-    cóctel; el inventario descuenta exactamente eso. Lo que llega en caja y se vende suelto se cobra
-    suelto o con **Vender caja** (precio de la caja completa). Guía: [docs/inyecciones.md](docs/inyecciones.md).
-  - El precio de mayoreo se aplica solo al llegar a la cantidad de mayoreo del producto.
+  - **Cóctel (F10)**: abre una ventana con la inyección de siempre ya puesta (se le quitan o agregan
+    productos) y se elige el precio: $150, $200 o $250. Lo que lleva se cobra junto a ese precio y el
+    inventario descuenta exactamente eso. Lo que llega en caja y se vende suelto se cobra suelto o con
+    **Vender caja** (precio de la caja completa). Guía: [docs/inyecciones.md](docs/inyecciones.md).
+  - El precio de mayoreo también se aplica solo al llegar a la cantidad de mayoreo del producto.
+  - Las tablas largas (productos, clientes, movimientos…) se ven de 10 en 10, con flechas abajo.
   - Cobro en efectivo (calcula cambio), dólares (con el tipo de cambio de la apertura), tarjeta,
     mixto (efectivo + tarjeta) o crédito a clientes autorizados.
   - Ticket para impresora térmica (80, 58 mm u otro ancho, por computadora): logo, folio, artículos, ahorro por mayoreo,
@@ -41,7 +44,7 @@ Usuario inicial: **admin** / contraseña: **admin**
   - **Ventas del día**: consultar, reimprimir y **cancelar** ventas del turno (con motivo); la mercancía
     regresa al inventario y, si fue a crédito, se quita de la cuenta del cliente.
 - **Productos (F5)** — catálogo con precios de costo/venta/mayoreo (y de caja completa para lo que se vende
-  suelto), cócteles de inyección y la existencia en todas las sucursales.
+  suelto) y la existencia en todas las sucursales.
   Entradas, salidas (merma), ajustes por conteo físico, mínimos, alerta de bajo mínimo e **Historial**
   (kardex) de cada producto con la existencia que quedó después de cada movimiento.
 - **Clientes (F6)** — crédito/fiado con límite. Estado de cuenta con saldo acumulado (en hoja carta o en
@@ -52,6 +55,10 @@ Usuario inicial: **admin** / contraseña: **admin**
   efectivo + entradas − salidas − cambio en pesos de las ventas en dólares. Se captura el efectivo
   contado y los dólares contados, se ve el sobrante/faltante y se imprime el ticket del corte.
   Entradas y salidas de efectivo (pago a proveedor, retiro, morralla) quedan registradas.
+- **Gastos** — cualquier cajero anota los gastos de su farmacia: en qué se gastó (con sus palabras), el
+  monto y si salió **de la caja** (entonces aparece en el corte como salida de efectivo) o se pagó
+  **aparte**. Quien lo anotó lo puede cancelar con un motivo. El pago de mercancía a un proveedor no va
+  aquí, sino en el Corte.
 - **Reportes (F8)** — total vendido, ganancia, ticket promedio, por día, sucursal, cajero, forma de pago
   y departamento, más vendidos, abonos cobrados y canceladas. Inventario: unidades, agotados, bajo
   mínimo y valor a costo y a precio de venta.
@@ -79,8 +86,12 @@ Usuario inicial: **admin** / contraseña: **admin**
   computadora: lo vendido hoy y la utilidad de cada una, reportes, cortes (para verlos y reimprimirlos),
   créditos de clientes, **Movimientos** de inventario, **registro de cambios** (quién cambió qué) e
   **inventario**: la lista que él arma para cada farmacia se cuenta a ciegas en la mañana y en la
-  tarde (la existencia se ajusta al terminar), más inventarios completos cuando él los pide, y él lo
-  revisa cada semana en la **Revisión semanal** (como la hoja de Excel). También manda **cotizaciones** a las
+  tarde (la existencia se ajusta al terminar), y él lo revisa cada semana en la **Revisión semanal**
+  (como la hoja de Excel; cada turno se abre para ver su detalle). En **Recomendaciones** ve qué pedir
+  (sin pedir de más después de un pico), lo más vendido, lo que sube o baja, lo que no se mueve y lo de
+  temporada, con el historial de Eleventa de cada farmacia. En **Gastos** ve lo que gasta cada farmacia,
+  en qué se gasta más y **lo que queda cada mes** (la utilidad de las ventas menos los gastos), y puede
+  agregarle un gasto a una farmacia. También manda **cotizaciones** a las
   sucursales. Guía: [docs/jefe.md](docs/jefe.md).
 
 Los **precios** solo los fija el administrador de la central y se aplican en todas las sucursales;

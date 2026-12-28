@@ -15,7 +15,7 @@ Windows.
 
 ## 1. Instalar
 
-1. Busca el instalador **`Farmacia-Instalador-1.0.13.exe`** en la carpeta `dist-escritorio` del sistema.
+1. Busca el instalador **`Farmacia-Instalador-1.0.15.exe`** en la carpeta `dist-escritorio` del sistema.
    Como está en OneDrive, en otra computadora puedes descargarlo desde OneDrive, o pasarlo con una USB.
 2. Ábrelo. La primera vez Windows puede mostrar **"Windows protegió su PC"** (el programa no tiene
    una firma digital de pago): toca **Más información → Ejecutar de todas formas**.
@@ -128,6 +128,27 @@ conexión reinicia el sistema, así que termina primero la venta.
 > sucursal; en *Pendientes* se ven los apoyos en camino; en la central también reciben con el celular los
 > administradores) y **copia diaria de la central** en cada computadora (sección 4). No necesita cambios en
 > la base central ni en la función del celular; sí hay que subir otra vez la app del celular.
+> Versión 1.0.14: el **cóctel se arma en la caja** con **Cóctel (F10)** (la inyección de siempre ya viene
+> puesta y se elige el precio: $150, $200 o $250; ya no hace falta dar de alta cócteles), **F11** pone el
+> precio de mayoreo solo en el renglón seleccionado, y las tablas largas se ven de 10 en 10. No necesita
+> cambios en la base central ni en la función del celular; sí hay que subir otra vez la app del celular.
+> Versión 1.0.15: en la **Revisión semanal** cada turno se abre para ver su detalle (en el celular ya no
+> está *Inventarios* en el menú); ya no está el *inventario completo*; la venta cabe justo en la pantalla
+> (el ticket se desliza por dentro y se va solo al producto que se agregó; el total y COBRAR siempre se
+> ven) y las pantallas se acomodan mejor en celulares chicos y en monitores de 1024 px. No necesita
+> cambios en la base central ni en la función del celular; sí hay que subir otra vez la app del celular.
+> Versión 1.0.16: **Recomendaciones** para el jefe (qué pedir, lo más vendido, lo que sube o baja, lo que
+> no se mueve y lo de temporada; ver [jefe.md](jefe.md)) y el **ticket de cada farmacia** con su
+> dirección, teléfono y **RFC** (se capturan en **Administración → Sucursales**; al pie, *¡Gracias por su
+> preferencia!* y el horario). Necesita actualizar la base central y publicar otra vez la función del
+> celular; también hay que subir otra vez la app del celular.
+> Versión 1.0.17: pestaña **Gastos** en cada farmacia (cualquier cajero anota los gastos; los que salen
+> de la caja aparecen en el corte) y, para el jefe, **Gastos** con la estadística: en qué se gasta más,
+> cada farmacia y lo que queda cada mes (ver [jefe.md](jefe.md)). Además: al **eliminar un
+> departamento** se pregunta a cuál pasar sus productos, el ticket termina con un aviso que se cambia en
+> **Administración → Datos del ticket** (*Facturamos de martes a viernes*) y la lista de **bajo mínimo**
+> se desliza completa. Necesita actualizar la base central y publicar otra vez la función del celular;
+> también hay que subir otra vez la app del celular.
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.

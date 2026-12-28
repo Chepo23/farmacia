@@ -105,7 +105,7 @@ function cliente(base) {
     get: (ruta) => pedir('GET', ruta),
     post: (ruta, cuerpo = {}) => pedir('POST', ruta, cuerpo),
     put: (ruta, cuerpo = {}) => pedir('PUT', ruta, cuerpo),
-    del: (ruta) => pedir('DELETE', ruta),
+    del: (ruta, cuerpo) => pedir('DELETE', ruta, cuerpo),
   };
 }
 

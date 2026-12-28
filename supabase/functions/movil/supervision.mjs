@@ -62,6 +62,7 @@ export const TIPOS_CAMBIO = {
   producto_alta: 'Alta de producto',
   producto_cambio: 'Cambio de producto',
   producto_baja: 'Baja de producto',
+  departamento_baja: 'Departamento eliminado',
   usuario_alta: 'Alta de usuario',
   usuario_cambio: 'Cambio de usuario',
   usuario_baja: 'Baja de usuario',
@@ -88,11 +89,13 @@ export const TIPOS_CAMBIO = {
   precio_en_venta: 'Precio cambiado en una venta',
   prestamo: 'Préstamo a otra farmacia',
   prestamo_devuelto: 'Devolución de un préstamo',
+  gasto: 'Gasto',
+  gasto_cancelado: 'Gasto cancelado',
 };
 export const GRUPOS_CAMBIO = {
-  productos: ['producto_alta', 'producto_cambio', 'producto_baja'],
+  productos: ['producto_alta', 'producto_cambio', 'producto_baja', 'departamento_baja'],
   usuarios: ['usuario_alta', 'usuario_cambio', 'usuario_baja', 'sucursal_alta', 'sucursal_cambio', 'sucursal_baja'],
-  caja: ['venta_cancelada', 'corte', 'efectivo_salida', 'efectivo_entrada', 'precio_en_venta'],
+  caja: ['venta_cancelada', 'corte', 'efectivo_salida', 'efectivo_entrada', 'precio_en_venta', 'gasto', 'gasto_cancelado'],
   apoyos: ['apoyo_enviado', 'apoyo_recibido', 'apoyo_cancelado', 'prestamo', 'prestamo_devuelto'],
   cotizaciones: ['cotizacion_creada', 'cotizacion_cancelada'],
   conteos: ['conteo_terminado', 'conteo_autorizado', 'conteo_config', 'conteo_lista', 'conteo_completo', 'conteo_importante', 'existencia_carga', 'inventario_revisado'],

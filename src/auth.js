@@ -70,11 +70,11 @@ async function guardarUsuarioLocal(usuario) {
     if (central.error) throw central.error;
     if (!central.data) throw new Error('La sucursal del usuario no existe');
     db.prepare(
-      `INSERT INTO sucursales (id, nombre, direccion, telefono, es_central, activa)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO sucursales (id, nombre, direccion, telefono, rfc, es_central, activa)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET nombre = excluded.nombre, direccion = excluded.direccion,
-         telefono = excluded.telefono, es_central = excluded.es_central, activa = excluded.activa`
-    ).run(central.data.id, central.data.nombre, central.data.direccion || '', central.data.telefono || '',
+         telefono = excluded.telefono, rfc = excluded.rfc, es_central = excluded.es_central, activa = excluded.activa`
+    ).run(central.data.id, central.data.nombre, central.data.direccion || '', central.data.telefono || '', central.data.rfc || '',
       central.data.es_central ? 1 : 0, central.data.activa === false ? 0 : 1);
   }
   db.transaction(() => {

@@ -377,6 +377,9 @@ button { cursor: pointer; }
   overflow: hidden;
   box-shadow: 0 1px 4px rgba(38, 48, 44, 0.04);
 }
+.tabla td { overflow-wrap: anywhere; }
+.tabla td.num, .tabla th.num, .tabla td .boton, .tabla td .chip { overflow-wrap: normal; }
+.tabla td.num, .tabla th.num { white-space: nowrap; }
 .tabla {
   width: 100%;
   border-collapse: collapse;
@@ -444,6 +447,10 @@ button { cursor: pointer; }
   font-weight: 800;
   color: var(--sage-dark);
 }
+/* En la venta, siempre en un solo renglón */
+/* Repartidas a lo ancho del renglón (sin hueco al final) */
+.ayuda-teclas.una-linea { flex-wrap: nowrap; overflow: hidden; column-gap: 16px; justify-content: space-between; }
+.ayuda-teclas.una-linea span { white-space: nowrap; }
 .captura-venta .contenedor-tabla {
   flex: 1;
   min-height: 0;
@@ -513,6 +520,8 @@ button { cursor: pointer; }
 .sup-semana-tabla { overflow-x: auto; margin-top: 10px; }
 .tabla.tabla-semana th.sem-col { text-align: center; min-width: 84px; font-size: 11px; line-height: 1.25; white-space: nowrap; }
 .tabla.tabla-semana th.sem-col b { display: block; font-size: 12.5px; color: var(--text); }
+.tabla.tabla-semana th.sem-col-clic { cursor: pointer; }
+.tabla.tabla-semana th.sem-col-clic:hover b { color: var(--marca-azul); text-decoration: underline; }
 .tabla.tabla-semana th.sem-col small { display: block; margin-top: 2px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text-faint); white-space: normal; }
 .tabla.tabla-semana th.sem-col.no_se_hizo { background: #fdecea; color: var(--danger); }
 .tabla.tabla-semana th.sem-col.no_se_hizo small { color: var(--danger); }
@@ -668,9 +677,16 @@ button { cursor: pointer; }
   gap: 18px;
 }
 .zona-corte { grid-template-columns: 360px 1fr; }
-.zona-admin { grid-template-columns: 1fr 1fr; }
+.zona-admin { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .zona-reportes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .zona-reportes .tarjeta:last-child { grid-column: 1 / -1; }
+/* Lo de cada columna puede encogerse; si una tabla aun así no cabe, se desliza dentro de su tarjeta */
+.zona-corte > *, .zona-admin > *, .zona-reportes > * { min-width: 0; }
+.zona-reportes > .tarjeta, .zona-admin > .tarjeta { overflow-x: auto; }
+/* En pantallas de 1024 (o una ventana angosta) Administración va en una sola columna */
+@media (max-width: 1180px) {
+  .zona-admin { grid-template-columns: minmax(0, 1fr); }
+}
 .zona-apoyo > .captura-apoyo,
 .zona-apoyo > .panel-apoyo,
 .franja-aviso,
@@ -994,6 +1010,9 @@ button.sup-chip:hover { border-color: var(--sage); }
 
 /* ---------- Historial de ventas ---------- */
 .modal.grande { width: min(980px, 96vw); }
+/* Una tabla larga en una ventana se desliza por dentro: el título y "Cerrar" siempre se ven */
+.modal > .contenedor-tabla { overflow: auto; min-height: 140px; }
+.modal > .contenedor-tabla thead th { position: sticky; top: 0; z-index: 2; }
 .historial { display: flex; gap: 14px; align-items: stretch; }
 .historial-lista { flex: 1.2; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .historial-detalle {
@@ -1277,3 +1296,58 @@ button.sup-chip:hover { border-color: var(--sage); }
 .precios-coctel .forma-pago b { font-size: 15px; }
 .subtitulo-coctel { margin: 4px 0 -4px; font-size: 13px; color: var(--sage-dark); }
 #coctel-resultados-caja { min-height: 120px; max-height: 32vh; }
+
+/* ---------- La venta cabe justo en la pantalla ----------
+   El ticket se desliza por dentro (y se va solo al producto que se acaba de agregar); el escáner, el
+   total y COBRAR siempre se ven, aunque la venta lleve muchos productos. En pantallas bajitas (720 px)
+   el panel de la derecha se compacta para que quepan todos sus botones. */
+@media (min-width: 901px) {
+  .zona-venta { height: calc(100vh - 150px); min-height: 440px; }
+  .panel-total { overflow-y: auto; }
+}
+/* Los títulos de las columnas del ticket se quedan arriba mientras se desliza */
+.captura-venta .contenedor-tabla thead th { position: sticky; top: 0; z-index: 2; }
+@media (min-width: 901px) and (max-height: 820px) {
+  .panel-total { gap: 8px; padding: 14px 16px; }
+  .panel-total .total-grande { font-size: 40px; }
+  .panel-total .boton { padding-top: 9px; padding-bottom: 9px; }
+  .panel-total .boton.grande { padding-top: 12px; padding-bottom: 12px; }
+}
+
+/* ---------- Recomendaciones del jefe (Supervisión) ---------- */
+.sup-rec-secciones { flex-wrap: wrap; margin-bottom: 12px; }
+.sup-rec-resumen { margin-bottom: 8px; }
+.sup-rec-explicacion { margin: 0 0 10px; color: var(--text-soft); font-size: 13.5px; max-width: 900px; }
+.sup-rec-botones { align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.sup-rec-notas { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.sup-rec-notas .texto-suave { font-size: 12px; }
+.tabla-recomendaciones td:first-child { min-width: 180px; }
+#sup-recomendaciones.sup-recargando .contenedor-tabla,
+#sup-recomendaciones.sup-recargando .sup-rec-resumen { opacity: .5; transition: opacity .15s; }
+.sup-rec-detalle { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 6px 0 12px; }
+
+/* ---------- Gastos (cada farmacia) y su estadística (jefe) ---------- */
+.zona-gastos { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .zona-gastos { grid-template-columns: minmax(0, 1fr); } }
+.form-gasto { display: flex; flex-direction: column; gap: 12px; }
+.form-gasto label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 700; color: var(--text-soft); }
+.fila-gasto { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.forma-gasto { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.forma-gasto legend { font-size: 13px; font-weight: 700; color: var(--text-soft); margin-bottom: 6px; padding: 0; }
+.form-gasto .opcion-gasto { flex-direction: row; align-items: flex-start; gap: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; cursor: pointer; background: var(--surface); }
+.form-gasto .opcion-gasto:has(input:checked) { border-color: var(--sage); background: var(--marca-tinte-suave); }
+.opcion-gasto input { margin-top: 3px; accent-color: var(--sage-dark); }
+.opcion-gasto span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.opcion-gasto b { color: var(--text); font-size: 14px; }
+.opcion-gasto small { font-weight: 500; color: var(--text-soft); }
+.nota-gasto { font-size: 12.5px; margin: 0; }
+.encabezado-gastos { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.encabezado-gastos h3 { margin: 0; }
+.fila-cancelada td { color: var(--text-faint); }
+.fila-cancelada td.num { text-decoration: line-through; }
+.sup-gas-datos { margin-bottom: 12px; }
+.zona-sup-gastos { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: start; }
+@media (max-width: 1100px) { .zona-sup-gastos { grid-template-columns: minmax(0, 1fr); } }
+.zona-sup-gastos .g-grafica { max-width: 760px; }
+.sup-gas-nota { font-size: 12.5px; margin: 0; }
+#sup-gastos.sup-recargando .tarjeta, #sup-gastos.sup-recargando .sup-gas-datos { opacity: .5; transition: opacity .15s; }

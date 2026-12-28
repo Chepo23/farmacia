@@ -726,6 +726,6 @@ const Paginador = (() => {
   'cuerpo-movimientos-caja', 'cuerpo-por-cajero', 'cuerpo-departamentos-corte',
   'rep-inv-bajo-minimo',
   'cuerpo-pedidos', 'cuerpo-en-camino',
-  'sup-mov-cuerpo',
+  'sup-mov-cuerpo', 'sup-rec-cuerpo', 'gastos-cuerpo', 'sup-gas-cuerpo',
   'cuerpo-departamentos', 'cuerpo-usuarios',
 ].forEach(Paginador.activar);

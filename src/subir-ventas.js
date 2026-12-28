@@ -191,8 +191,24 @@ function prestamosParaSubir(caja, ids) {
   });
 }
 
-const LOTES = { clientes: 200, ventas: 100, abonos: 200, cortes: 20, prestamos: 100 };
-const ARMAR = { clientes: clientesParaSubir, ventas: ventasParaSubir, abonos: abonosParaSubir, cortes: cortesParaSubir, prestamos: prestamosParaSubir };
+// Gastos de la farmacia (para la estadística del jefe)
+function gastosParaSubir(caja, ids) {
+  return db.prepare(`SELECT * FROM gastos WHERE id IN (${enLista(ids)})`).all(...ids).map((g) => ({
+    id: g.id,
+    sucursal_id: g.sucursal_id,
+    fila: {
+      clave: `${caja.clave}:${g.id}`, caja_id: caja.id, sucursal_id: g.sucursal_id, gasto_local_id: g.id, usuario_id: g.usuario_id,
+      fecha: aIso(g.fecha), descripcion: g.descripcion, monto: r2(g.monto), forma_pago: g.forma_pago, origen: 'computadora',
+      cancelado: Boolean(g.cancelado), cancelado_por: g.cancelado_por || null, cancelado_fecha: aIso(g.cancelado_fecha),
+      motivo_cancelacion: g.motivo_cancelacion || '', updated_at: new Date().toISOString(),
+    },
+  }));
+}
+
+const LOTES = { clientes: 200, ventas: 100, abonos: 200, cortes: 20, prestamos: 100, gastos: 200 };
+const ARMAR = {
+  clientes: clientesParaSubir, ventas: ventasParaSubir, abonos: abonosParaSubir, cortes: cortesParaSubir, prestamos: prestamosParaSubir, gastos: gastosParaSubir,
+};
 
 async function subirLote(tabla, caja, sucursalesCentral) {
   const ids = apartar(tabla, LOTES[tabla]);
@@ -254,9 +270,9 @@ async function subir() {
       const { data: sucursales } = await consultar(sb().from('sucursales').select('id'));
       const enCentral = new Set((sucursales || []).map((s) => Number(s.id)));
       const caja = await cajaCentral(enCentral.has(sucursal) ? sucursal : [...enCentral][0]);
-      // Primero los clientes (las ventas los mencionan), luego los cortes y al final los préstamos (si la
-      // central todavía no tiene su tabla, lo demás ya se subió)
-      for (const tabla of ['clientes', 'ventas', 'abonos', 'cortes', 'prestamos']) {
+      // Primero los clientes (las ventas los mencionan), luego los cortes y al final los préstamos y los gastos
+      // (si la central todavía no tiene su tabla, lo demás ya se subió)
+      for (const tabla of ['clientes', 'ventas', 'abonos', 'cortes', 'prestamos', 'gastos']) {
         for (let vuelta = 0; vuelta < 50; vuelta += 1) {
           const n = await subirLote(tabla, caja, enCentral);
           subidos += n;

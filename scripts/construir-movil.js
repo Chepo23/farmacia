@@ -75,6 +75,8 @@ function construirApp({ salida, api, origenApi, nombre }) {
   fs.rmSync(salida, { recursive: true, force: true });
   const archivos = {
     'css/movil.css': path.join(PUBLICO, 'css', 'movil.css'),
+    'css/grafica.css': path.join(PUBLICO, 'css', 'grafica.css'),
+    'js/grafica-semanas.js': path.join(PUBLICO, 'js', 'grafica-semanas.js'),
     'js/escaner.js': path.join(PUBLICO, 'js', 'escaner.js'),
     'js/movil.js': path.join(PUBLICO, 'js', 'movil.js'),
     'js/movil-conteo.js': path.join(PUBLICO, 'js', 'movil-conteo.js'),

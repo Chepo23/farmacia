@@ -182,6 +182,9 @@ function pintarVenta() {
       return encabezado + filaVenta(r, i);
     })
     .join('');
+  // El renglón elegido (normalmente el que se acaba de agregar) siempre a la vista: el ticket se desliza por dentro
+  const elegida = cuerpo.querySelector('tr.seleccionado');
+  if (elegida) elegida.scrollIntoView({ block: 'nearest' });
   const articulos = articulosDe(Venta);
   const total = totalVenta();
   document.getElementById('total-venta').textContent = dinero(total);
@@ -648,7 +651,7 @@ function alternarCaja(i) {
 // se pueden buscar y agregar otras cosas, y se elige el precio (150, 200 o 250). Al aceptar se agrega
 // una pieza de cada producto al ticket, todo junto al precio del cóctel; las cantidades se cambian en el ticket.
 // El inventario descuenta exactamente lo que se usó.
-const sinAcentos = (texto) => String(texto || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const sinAcentos = (texto) => String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const COCTEL_PRECIOS = [150, 200, 250];
 const COCTEL_PRECIO_INICIAL = 200;
 const COCTEL_DE_SIEMPRE = ['AMCEF I.M 1G 3.5ML', 'DEXAMETASONA AMP. AMSA', 'EUCALIPTINE AMP'];
@@ -1621,6 +1624,21 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-App.alMostrarSeccion.venta = () => entradaCodigo.focus();
+// La barra de teclas va en un solo renglón: si no caben todas, se esconden las del final (las menos usadas)
+function ajustarAyudaTeclas() {
+  const barra = document.getElementById('ayuda-teclas-venta');
+  if (!barra || !barra.offsetParent) return;
+  const partes = [...barra.children];
+  partes.forEach((p) => { p.hidden = false; });
+  for (let i = partes.length - 1; i > 0 && barra.scrollWidth > barra.clientWidth + 1; i -= 1) partes[i].hidden = true;
+}
+window.addEventListener('resize', ajustarAyudaTeclas);
+document.fonts?.ready?.then(ajustarAyudaTeclas);
+document.addEventListener('app:listo', ajustarAyudaTeclas);
+
+App.alMostrarSeccion.venta = () => {
+  entradaCodigo.focus();
+  ajustarAyudaTeclas();
+};
 
 pintarVenta();

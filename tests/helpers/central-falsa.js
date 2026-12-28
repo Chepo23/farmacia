@@ -23,7 +23,7 @@ const { crearDirTemporal, borrarDir } = require('./temporal');
 const ESQUEMA = `
 CREATE TABLE sucursales (
   id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL, direccion TEXT DEFAULT '', telefono TEXT DEFAULT '',
-  es_central INTEGER NOT NULL DEFAULT 0, activa INTEGER NOT NULL DEFAULT 1,
+  rfc TEXT NOT NULL DEFAULT '', es_central INTEGER NOT NULL DEFAULT 0, activa INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')));
 CREATE TABLE productos (
@@ -213,6 +213,19 @@ CREATE TABLE prestamos (
   valor_pendiente REAL NOT NULL DEFAULT 0, detalle TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
   CONSTRAINT prestamos_clave_key UNIQUE (clave));
+CREATE TABLE demanda_historica (
+  sucursal_id INTEGER NOT NULL REFERENCES sucursales(id) ON DELETE CASCADE,
+  producto_id INTEGER NOT NULL REFERENCES productos(id) ON DELETE CASCADE,
+  semana TEXT NOT NULL, piezas REAL NOT NULL, origen TEXT NOT NULL DEFAULT 'eleventa',
+  PRIMARY KEY (sucursal_id, producto_id, semana));
+CREATE TABLE gastos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, clave TEXT NOT NULL, sucursal_id INTEGER NOT NULL REFERENCES sucursales(id),
+  caja_id INTEGER REFERENCES cajas(id), gasto_local_id INTEGER, usuario_id INTEGER, fecha TEXT NOT NULL,
+  descripcion TEXT NOT NULL, monto REAL NOT NULL CHECK (monto > 0),
+  forma_pago TEXT NOT NULL DEFAULT 'aparte' CHECK (forma_pago IN ('caja', 'aparte')), origen TEXT NOT NULL DEFAULT 'computadora',
+  cancelado INTEGER NOT NULL DEFAULT 0, cancelado_por INTEGER, cancelado_fecha TEXT, motivo_cancelacion TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+  CONSTRAINT gastos_clave_key UNIQUE (clave));
 `;
 
 // Columnas booleanas (SQLite guarda 0/1; PostgREST responde true/false)
@@ -224,6 +237,7 @@ const BOOLEANAS = {
   bitacora: ['alerta'],
   ventas: ['cancelada'],
   clientes: ['credito_autorizado', 'activo'],
+  gastos: ['cancelado'],
 };
 
 // Columnas jsonb (SQLite las guarda como texto; PostgREST responde el objeto)
@@ -378,7 +392,90 @@ function preferencias(req) {
   };
 }
 
-function iniciarCentralFalsa({ dbPath = null, rpc = {} } = {}) {
+// Igual que public.recomendaciones_datos de supabase/schema.sql: lo vendido por semana (historial de
+// Eleventa + ventas no canceladas, con la semana en la hora de las farmacias), existencias y productos
+function recomendacionesDatos({ p_desde: desde, p_zona: zona = 'America/Hermosillo', p_producto: producto = null }, db) {
+  const diaLocal = new Intl.DateTimeFormat('en-CA', { timeZone: zona, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const lunes = (dia) => {
+    const f = new Date(`${dia}T00:00:00Z`);
+    f.setUTCDate(f.getUTCDate() - ((f.getUTCDay() + 6) % 7));
+    return f.toISOString().slice(0, 10);
+  };
+  const deProducto = producto == null ? '' : ` AND producto_id = ${Number(producto)}`;
+  const sumas = new Map();
+  const sumar = (p, s, semana, piezas) => {
+    const clave = `${p}|${s}|${semana}`;
+    sumas.set(clave, (sumas.get(clave) || 0) + Number(piezas));
+  };
+  for (const h of db.prepare(`SELECT producto_id, sucursal_id, semana, piezas FROM demanda_historica WHERE semana >= ?${deProducto}`).all(desde)) {
+    sumar(h.producto_id, h.sucursal_id, h.semana, h.piezas);
+  }
+  const ventas = db.prepare(`SELECT d.producto_id, d.sucursal_id, d.fecha, d.cantidad FROM venta_detalle d JOIN ventas v ON v.id = d.venta_id
+    WHERE v.cancelada = 0 AND d.producto_id IS NOT NULL AND d.producto_id <> 0${deProducto.replace('producto_id', 'd.producto_id')}`).all();
+  for (const d of ventas) {
+    const dia = diaLocal.format(new Date(d.fecha));
+    if (dia >= desde) sumar(d.producto_id, d.sucursal_id, lunes(dia), d.cantidad);
+  }
+  // En columnas, como la central: "semana" cuenta desde p_desde
+  const semanas = { producto: [], sucursal: [], semana: [], piezas: [] };
+  for (const [clave, piezas] of sumas) {
+    if (!(piezas > 0)) continue;
+    const [p, s, semana] = clave.split('|');
+    semanas.producto.push(Number(p));
+    semanas.sucursal.push(Number(s));
+    semanas.semana.push(Math.round((Date.parse(`${semana}T00:00:00Z`) - Date.parse(`${desde}T00:00:00Z`)) / (7 * 86400000)));
+    semanas.piezas.push(Math.round(piezas * 1000) / 1000);
+  }
+  const existencias = { producto: [], sucursal: [], existencia: [], minimo: [] };
+  for (const i of db.prepare(`SELECT producto_id, sucursal_id, existencia, minimo FROM inventario WHERE (existencia <> 0 OR minimo > 0)${deProducto}`).all()) {
+    existencias.producto.push(i.producto_id);
+    existencias.sucursal.push(i.sucursal_id);
+    existencias.existencia.push(i.existencia);
+    existencias.minimo.push(i.minimo);
+  }
+  const productos = { id: [], descripcion: [], departamento: [], costo: [], venta: [] };
+  for (const p of db.prepare(`SELECT id, descripcion, departamento, precio_costo, precio_venta FROM productos
+    WHERE activo = 1 AND usa_inventario = 1 AND id <> 0${producto == null ? '' : ` AND id = ${Number(producto)}`}`).all()) {
+    productos.id.push(p.id);
+    productos.descripcion.push(p.descripcion);
+    productos.departamento.push(p.departamento || '');
+    productos.costo.push(p.precio_costo);
+    productos.venta.push(p.precio_venta);
+  }
+  return { desde, semanas, existencias, productos };
+}
+
+// Igual que public.resultado_por_mes de supabase/schema.sql: por farmacia y mes (en la hora de las
+// farmacias), lo vendido y su costo (ventas no canceladas) y los gastos (no cancelados)
+function resultadoPorMes({ p_desde: desde, p_zona: zona = 'America/Hermosillo' }, db) {
+  const mesLocal = new Intl.DateTimeFormat('en-CA', { timeZone: zona, year: 'numeric', month: '2-digit' });
+  const mes = (fecha) => `${mesLocal.format(new Date(fecha))}-01`;
+  const diaLocal = new Intl.DateTimeFormat('en-CA', { timeZone: zona, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const grupos = new Map();
+  const de = (s, m) => {
+    const clave = `${s}|${m}`;
+    if (!grupos.has(clave)) grupos.set(clave, { sucursal_id: s, mes: m, ventas: 0, costo: 0, num_ventas: 0, gastos: 0, num_gastos: 0 });
+    return grupos.get(clave);
+  };
+  for (const v of db.prepare('SELECT sucursal_id, fecha, total, costo FROM ventas WHERE cancelada = 0').all()) {
+    if (diaLocal.format(new Date(v.fecha)) < desde) continue;
+    const g = de(v.sucursal_id, mes(v.fecha));
+    g.ventas += Number(v.total) || 0;
+    g.costo += Number(v.costo) || 0;
+    g.num_ventas += 1;
+  }
+  for (const x of db.prepare('SELECT sucursal_id, fecha, monto FROM gastos WHERE cancelado = 0').all()) {
+    if (diaLocal.format(new Date(x.fecha)) < desde) continue;
+    const g = de(x.sucursal_id, mes(x.fecha));
+    g.gastos += Number(x.monto) || 0;
+    g.num_gastos += 1;
+  }
+  return [...grupos.values()].sort((a, b) => a.mes.localeCompare(b.mes) || a.sucursal_id - b.sucursal_id)
+    .map((g) => ({ ...g, ventas: Math.round(g.ventas * 100) / 100, costo: Math.round(g.costo * 100) / 100, gastos: Math.round(g.gastos * 100) / 100 }));
+}
+
+function iniciarCentralFalsa({ dbPath = null, rpc: rpcPropias = {} } = {}) {
+  const rpc = { recomendaciones_datos: recomendacionesDatos, resultado_por_mes: resultadoPorMes, ...rpcPropias };
   const dir = dbPath ? null : crearDirTemporal('central');
   const archivo = dbPath || path.join(dir, 'central.db');
   const db = new Database(archivo);
