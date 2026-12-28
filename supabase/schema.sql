@@ -11,11 +11,14 @@ create table if not exists public.sucursales (
   nombre text not null,
   direccion text default '',
   telefono text default '',
+  rfc text not null default '',
   es_central boolean not null default false,
   activa boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- El RFC de cada farmacia, para su ticket (noviembre 2026)
+alter table public.sucursales add column if not exists rfc text not null default '';
 
 create table if not exists public.productos (
   id bigserial primary key,
@@ -380,6 +383,68 @@ create table if not exists public.conteo_lista (
   primary key (sucursal_id, producto_id)
 );
 
+-- Lo que vendió cada farmacia por semana ANTES de usar el sistema (sale de su Eleventa, con
+-- scripts/arrancar-con-eleventa.js): salidas menos devoluciones, sin apoyos ni mermas. Junto con lo que
+-- se vende en el sistema (venta_detalle) da la historia para recomendar cuánto pedir.
+-- "semana" = el lunes de esa semana.
+create table if not exists public.demanda_historica (
+  sucursal_id bigint not null references public.sucursales(id) on delete cascade,
+  producto_id bigint not null references public.productos(id) on delete cascade,
+  semana date not null,
+  piezas numeric(12,3) not null,
+  origen text not null default 'eleventa',
+  primary key (sucursal_id, producto_id, semana)
+);
+create index if not exists idx_demanda_historica_semana on public.demanda_historica (semana);
+
+-- Lo que necesita el apartado de Recomendaciones del jefe, en una sola consulta
+-- (supabase/functions/movil/recomendaciones.mjs): lo vendido por semana desde p_desde (un lunes: el
+-- historial de Eleventa más las ventas del sistema que no se cancelaron, con la semana en la hora de las
+-- farmacias), la existencia y el mínimo de cada farmacia y los productos con inventario. Va en columnas
+-- (una lista por dato) para que pese poco; "semana" es el número de semana contado desde p_desde. Una
+-- semana puede venir dos veces (Eleventa y el sistema): se suman. Con p_producto, solo ese producto.
+create or replace function public.recomendaciones_datos(p_desde date, p_zona text default 'America/Hermosillo', p_producto bigint default null)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with semanas as (
+    select h.producto_id, h.sucursal_id, (h.semana - p_desde) / 7 as semana, h.piezas::float8 as piezas
+    from public.demanda_historica h
+    where h.semana >= p_desde and (p_producto is null or h.producto_id = p_producto)
+    union all
+    select d.producto_id, d.sucursal_id, ((date_trunc('week', d.fecha at time zone p_zona))::date - p_desde) / 7, sum(d.cantidad)::float8
+    from public.venta_detalle d
+    join public.ventas v on v.id = d.venta_id
+    where d.fecha >= (p_desde::timestamp at time zone p_zona)
+      and not v.cancelada and d.producto_id is not null and d.producto_id <> 0
+      and (p_producto is null or d.producto_id = p_producto)
+    group by 1, 2, 3
+  ), existencias as (
+    select i.producto_id, i.sucursal_id, i.existencia::float8 as existencia, i.minimo::float8 as minimo
+    from public.inventario i
+    where (i.existencia <> 0 or i.minimo > 0) and (p_producto is null or i.producto_id = p_producto)
+  ), productos as (
+    select p.id, p.descripcion, coalesce(p.departamento, '') as departamento, p.precio_costo::float8 as costo, p.precio_venta::float8 as venta
+    from public.productos p
+    where p.activo and p.usa_inventario and p.id <> 0 and (p_producto is null or p.id = p_producto)
+  )
+  select jsonb_build_object(
+    'desde', p_desde,
+    'semanas', (select jsonb_build_object('producto', coalesce(array_agg(producto_id), '{}'), 'sucursal', coalesce(array_agg(sucursal_id), '{}'),
+      'semana', coalesce(array_agg(semana), '{}'), 'piezas', coalesce(array_agg(piezas), '{}')) from semanas where piezas > 0),
+    'existencias', (select jsonb_build_object('producto', coalesce(array_agg(producto_id), '{}'), 'sucursal', coalesce(array_agg(sucursal_id), '{}'),
+      'existencia', coalesce(array_agg(existencia), '{}'), 'minimo', coalesce(array_agg(minimo), '{}')) from existencias),
+    'productos', (select jsonb_build_object('id', coalesce(array_agg(id), '{}'), 'descripcion', coalesce(array_agg(descripcion), '{}'),
+      'departamento', coalesce(array_agg(departamento), '{}'), 'costo', coalesce(array_agg(costo), '{}'), 'venta', coalesce(array_agg(venta), '{}')) from productos)
+  )
+$$;
+-- Solo la llave secreta (las computadoras y la función del celular)
+revoke all on function public.recomendaciones_datos(date, text, bigint) from public, anon, authenticated;
+grant execute on function public.recomendaciones_datos(date, text, bigint) to service_role;
+
 -- Productos que el jefe marcaba como importantes (lista automática anterior; ya no se usa)
 create table if not exists public.conteo_importantes (
   producto_id bigint primary key references public.productos(id) on delete cascade,
@@ -451,6 +516,7 @@ create table if not exists public.venta_detalle (
 );
 create index if not exists idx_venta_detalle_fecha on public.venta_detalle (fecha);
 create index if not exists idx_venta_detalle_venta on public.venta_detalle (venta_id);
+create index if not exists idx_venta_detalle_sucursal_fecha on public.venta_detalle (sucursal_id, fecha);
 
 -- El corte completo (como su ticket) va en "detalle" para consultarlo y reimprimirlo
 create table if not exists public.cortes (
@@ -530,6 +596,66 @@ create table if not exists public.prestamos (
   updated_at timestamptz not null default now()
 );
 create index if not exists idx_prestamos_estado on public.prestamos (estado, sucursal_id);
+
+-- ========================================================
+-- Gastos de cada farmacia (noviembre 2026): los anota cualquier cajero en la computadora de su farmacia
+-- (se suben solos, como las ventas; "clave" = clave de la caja + id en esa computadora) o el jefe desde su
+-- celular o su computadora ("clave" = jefe:…). Para la estadística del jefe. Lo pagado con dinero de la
+-- caja también sale en el corte de esa caja como salida de efectivo.
+-- ========================================================
+create table if not exists public.gastos (
+  id bigserial primary key,
+  clave text not null unique,
+  sucursal_id bigint not null references public.sucursales(id),
+  caja_id bigint references public.cajas(id),
+  gasto_local_id bigint,
+  usuario_id bigint,
+  fecha timestamptz not null,
+  descripcion text not null,
+  monto numeric(12,2) not null check (monto > 0),
+  forma_pago text not null default 'aparte' check (forma_pago in ('caja', 'aparte')),
+  origen text not null default 'computadora',
+  cancelado boolean not null default false,
+  cancelado_por bigint,
+  cancelado_fecha timestamptz,
+  motivo_cancelacion text not null default '',
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_gastos_sucursal_fecha on public.gastos (sucursal_id, fecha);
+create index if not exists idx_gastos_fecha on public.gastos (fecha);
+
+-- El resultado de cada farmacia mes por mes desde p_desde (el primer día de un mes), en la hora de las
+-- farmacias: lo vendido y su costo (ventas no canceladas) y los gastos (no cancelados).
+create or replace function public.resultado_por_mes(p_desde date, p_zona text default 'America/Hermosillo')
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with v as (
+    select x.sucursal_id, (date_trunc('month', x.fecha at time zone p_zona))::date as mes,
+      sum(x.total) as ventas, sum(x.costo) as costo, count(*) as num_ventas
+    from public.ventas x
+    where not x.cancelada and x.fecha >= (p_desde::timestamp at time zone p_zona)
+    group by 1, 2
+  ), g as (
+    select y.sucursal_id, (date_trunc('month', y.fecha at time zone p_zona))::date as mes,
+      sum(y.monto) as gastos, count(*) as num_gastos
+    from public.gastos y
+    where not y.cancelado and y.fecha >= (p_desde::timestamp at time zone p_zona)
+    group by 1, 2
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'sucursal_id', coalesce(v.sucursal_id, g.sucursal_id), 'mes', coalesce(v.mes, g.mes),
+      'ventas', coalesce(v.ventas, 0)::float8, 'costo', coalesce(v.costo, 0)::float8, 'num_ventas', coalesce(v.num_ventas, 0),
+      'gastos', coalesce(g.gastos, 0)::float8, 'num_gastos', coalesce(g.num_gastos, 0)
+    ) order by coalesce(v.mes, g.mes), coalesce(v.sucursal_id, g.sucursal_id)), '[]'::jsonb)
+  from v full join g on g.sucursal_id = v.sucursal_id and g.mes = v.mes
+$$;
+-- Solo la llave secreta (las computadoras y la función del celular)
+revoke all on function public.resultado_por_mes(date, text) from public, anon, authenticated;
+grant execute on function public.resultado_por_mes(date, text) to service_role;
 
 -- ========================================================
 -- Seguridad (igual que supabase/seguridad.sql): la llave pública no puede leer ni modificar nada.

@@ -13,10 +13,12 @@ function requiereAdministrador(req, res, next) {
 
 const CAMPOS = {
   negocio_nombre: 'Farmacia San Francisco',
-  negocio_rfc: 'RIMA840116U87', // el de los tickets de la farmacia (se puede cambiar en Administración)
+  negocio_rfc: 'RIMA840116U87', // si la farmacia no tiene el suyo (Administración → Sucursales), este
   ticket_encabezado: 'La salud es lo más importante',
-  ticket_mensaje: '¡Gracias por su compra!',
-  ticket_pie: 'Conserve su ticket para cualquier aclaración.',
+  ticket_mensaje: '¡Gracias por su preferencia!',
+  ticket_pie: 'Horario: 9 a.m. a 9 p.m. todos los días',
+  // Al final del ticket de venta, en lugar de la fecha de impresión (vacío: vuelve la fecha)
+  ticket_aviso: 'Facturamos de martes a viernes',
   ticket_ancho: '80',
   // Dirección de la app del celular (https://…pages.dev con la central en Supabase;
   // sin Supabase, la dirección segura de esta computadora). Si está vacía se usa MOVIL_URL del .env

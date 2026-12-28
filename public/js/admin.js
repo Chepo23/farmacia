@@ -45,6 +45,7 @@ async function cargarAdmin() {
         <td>${escaparHtml(s.nombre)}${s.es_central ? ' ⭐' : ''}</td>
         <td>${escaparHtml(s.direccion)}</td>
         <td>${escaparHtml(s.telefono)}</td>
+        <td>${escaparHtml(s.rfc || '')}</td>
         <td style="white-space:nowrap">
           <button class="boton chico" data-accion="editar" data-id="${s.id}">Editar</button>
           <button class="boton chico peligro-suave" data-accion="eliminar-sucursal" data-id="${s.id}" title="Dar de baja la sucursal" ${s.es_central ? 'disabled' : ''}>
@@ -141,6 +142,7 @@ function formularioSucursal(s = {}, alGuardar = null) {
     <label>Nombre <input type="text" id="suc-nombre" value="${escaparHtml(s.nombre || '')}" maxlength="120"></label>
     <label>Dirección (aparece en el ticket) <input type="text" id="suc-direccion" value="${escaparHtml(s.direccion || '')}" maxlength="200"></label>
     <label>Teléfono (aparece en el ticket) <input type="text" id="suc-telefono" value="${escaparHtml(s.telefono || '')}" maxlength="40"></label>
+    <label>RFC (aparece en el ticket) <input type="text" id="suc-rfc" value="${escaparHtml(s.rfc || '')}" maxlength="13" autocomplete="off" style="text-transform:uppercase"></label>
     <div id="suc-error" class="mensaje-error" hidden></div>
     <div class="pie">
       <button class="boton" id="suc-cancelar">Cancelar</button>
@@ -158,6 +160,7 @@ function formularioSucursal(s = {}, alGuardar = null) {
           nombre: modal.querySelector('#suc-nombre').value,
           direccion: modal.querySelector('#suc-direccion').value,
           telefono: modal.querySelector('#suc-telefono').value,
+          rfc: modal.querySelector('#suc-rfc').value,
         },
       });
       cerrarModal();
@@ -213,6 +216,7 @@ function pintarConfig() {
   document.getElementById('cfg-rfc').value = c.negocio_rfc || '';
   document.getElementById('cfg-mensaje').value = c.ticket_mensaje || '';
   document.getElementById('cfg-pie').value = c.ticket_pie || '';
+  document.getElementById('cfg-aviso').value = c.ticket_aviso || '';
   const ancho = String(c.ticket_ancho || '80');
   const comun = ['58', '80'].includes(ancho);
   document.getElementById('cfg-ancho').value = comun ? ancho : 'otro';
@@ -248,6 +252,7 @@ document.getElementById('form-config').addEventListener('submit', async (e) => {
         negocio_rfc: document.getElementById('cfg-rfc').value,
         ticket_mensaje: document.getElementById('cfg-mensaje').value,
         ticket_pie: document.getElementById('cfg-pie').value,
+        ticket_aviso: document.getElementById('cfg-aviso').value,
         ...(window.farmaciaEscritorio ? {} : { ticket_ancho: anchoElegido() }),
         url_movil: document.getElementById('cfg-url-movil').value,
       },
@@ -467,20 +472,69 @@ document.getElementById('cuerpo-departamentos').addEventListener('click', async 
   if (!boton) return;
   const departamento = Admin.departamentos.find((d) => d.id === Number(boton.dataset.id));
   if (!departamento) return;
-  const confirmado = await confirmar({
-    titulo: 'Eliminar departamento',
-    mensaje: `¿Eliminar el departamento "${departamento.nombre}"? Los productos que lo usan lo conservan.`,
-    boton: 'Eliminar',
-    peligro: true,
-  });
-  if (!confirmado) return;
+  let uso;
   try {
-    await api('/api/departamentos/' + departamento.id, { method: 'DELETE' });
-    aviso('Departamento eliminado');
-    cargarAdmin();
+    uso = await api(`/api/departamentos/${departamento.id}/uso`);
   } catch (err) {
     aviso(err.message, 'error');
+    return;
   }
+  const eliminar = async (pasarA) => {
+    const r = await api('/api/departamentos/' + departamento.id, { method: 'DELETE', body: { pasar_a: pasarA } });
+    aviso(r.movidos ? `Departamento eliminado: ${r.movidos} producto(s) pasaron a ${r.pasar_a || 'sin departamento'}` : 'Departamento eliminado', 'exito');
+    if (typeof Productos !== 'undefined') Productos.departamentosListos = false; // el filtro de Productos se vuelve a armar
+    cargarAdmin();
+  };
+  // Sin productos: solo se confirma
+  if (!uso.productos) {
+    const confirmado = await confirmar({
+      titulo: 'Eliminar departamento',
+      mensaje: `¿Eliminar el departamento "${departamento.nombre}"? Ningún producto lo usa.`,
+      boton: 'Eliminar',
+      peligro: true,
+    });
+    if (!confirmado) return;
+    try {
+      await eliminar('');
+    } catch (err) {
+      aviso(err.message, 'error');
+    }
+    return;
+  }
+  // Con productos: a qué departamento pasarlos
+  const otros = Admin.departamentos.filter((d) => d.id !== departamento.id);
+  const modal = abrirModal(`
+    <h3>Eliminar el departamento "${escaparHtml(departamento.nombre)}"</h3>
+    <p><b>${uso.productos.toLocaleString('es-MX')}</b> producto(s) están en este departamento. ¿A cuál los paso?</p>
+    <label>Pasarlos a
+      <select id="dep-destino">
+        <option value="">— Elige un departamento —</option>
+        ${otros.map((d) => `<option value="${escaparHtml(d.nombre)}">${escaparHtml(d.nombre)}</option>`).join('')}
+        <option value="__sin__">Dejarlos sin departamento</option>
+      </select>
+    </label>
+    <div id="dep-error" class="mensaje-error" hidden></div>
+    <div class="pie">
+      <button class="boton" id="dep-cancelar">Cancelar</button>
+      <button class="boton peligro" id="dep-eliminar">Eliminar y pasar los productos</button>
+    </div>`);
+  modal.querySelector('#dep-cancelar').addEventListener('click', cerrarModal);
+  modal.querySelector('#dep-eliminar').addEventListener('click', async () => {
+    const elegido = modal.querySelector('#dep-destino').value;
+    const error = modal.querySelector('#dep-error');
+    if (!elegido) {
+      error.textContent = 'Elige a qué departamento pasar los productos (o déjalos sin departamento).';
+      error.hidden = false;
+      return;
+    }
+    try {
+      await eliminar(elegido === '__sin__' ? '' : elegido);
+      cerrarModal();
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+  });
 });
 
 document.getElementById('boton-nuevo-usuario').addEventListener('click', () => formularioUsuario());

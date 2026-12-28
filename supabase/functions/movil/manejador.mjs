@@ -10,9 +10,11 @@
 // Web Crypto, así se prueba en Node con la central falsa y se publica tal cual en Supabase.
 // Lo del jefe (movimientos, cambios, inventario de las sucursales e inventario del día) vive en
 // supervision.mjs, que también usa el servidor de cada computadora.
-import { codigoEnPiezas, crearSupervision, describirCambiosProducto } from './supervision.mjs';
+import { codigoEnPiezas, crearSupervision, describirCambiosProducto, ZONA_HORARIA } from './supervision.mjs';
 import { crearVentasCentral } from './ventas.mjs';
 import { conCodigo, filtroBusqueda, ordenarEncontrados, patronesSinAcentos } from './busqueda.mjs';
+import { crearRecomendaciones } from './recomendaciones.mjs';
+import { crearGastosCentral } from './gastos.mjs';
 
 const COLUMNAS_PRODUCTO =
   'id,codigo_barras,descripcion,departamento,precio_costo,precio_venta,precio_mayoreo,cantidad_mayoreo,usa_inventario,activo,'
@@ -385,6 +387,8 @@ export function crearManejador({
 
   const supervision = crearSupervision({ sb, consultar, ErrorApp, aplicarMovimientos, registrar, zona, ventasHoy: () => ventasCentral.hoyPorSucursal() });
   const ventasCentral = crearVentasCentral({ sb, consultar, ErrorApp, fechas: supervision });
+  const recomendaciones = crearRecomendaciones({ sb, consultar, ErrorApp, fechas: supervision, zona: zona || ZONA_HORARIA });
+  const gastos = crearGastosCentral({ sb, consultar, ErrorApp, fechas: supervision, zona: zona || ZONA_HORARIA });
   const anotarCambio = (cambio) => supervision.anotarCambio({ origen: 'celular', ...cambio });
 
   // ---------- Sesiones del celular ----------
@@ -1129,6 +1133,11 @@ export function crearManejador({
   ruta('GET', /^\/api\/ventas-central\/cortes$/, async ({ usuario, url }) => ventasCentral.listarCortes(usuario, parametros(url)));
   ruta('GET', /^\/api\/ventas-central\/cortes\/(\d+)$/, async ({ usuario, params }) => ventasCentral.cargarCorte(usuario, params[0]));
   ruta('GET', /^\/api\/ventas-central\/creditos$/, async ({ usuario, url }) => ventasCentral.creditos(usuario, parametros(url)));
+  ruta('GET', /^\/api\/recomendaciones$/, async ({ usuario, url }) => recomendaciones.calcular(usuario, parametros(url)));
+  ruta('GET', /^\/api\/recomendaciones\/producto\/(\d+)$/, async ({ usuario, params, url }) => recomendaciones.producto(usuario, params[0], parametros(url)));
+  ruta('GET', /^\/api\/gastos-central\/resumen$/, async ({ usuario, url }) => gastos.resumen(usuario, parametros(url)));
+  ruta('POST', /^\/api\/gastos-central$/, async ({ usuario, cuerpo }) => gastos.agregar(usuario, cuerpo || {}, { origen: 'celular' }));
+  ruta('POST', /^\/api\/gastos-central\/(\d+)\/cancelar$/, async ({ usuario, params, cuerpo }) => gastos.cancelar(usuario, params[0], cuerpo || {}, { origen: 'celular' }));
 
   // ---------- Inventario (lista del jefe, turnos de mañana y tarde, inventario completo) ----------
   ruta('GET', /^\/api\/conteos\/hoy$/, async ({ usuario, url }) => supervision.conteoDeHoy(usuario, parametros(url)));

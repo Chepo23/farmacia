@@ -17,6 +17,7 @@
   </script>
   <link rel="icon" type="image/png" href="img/favicon-32.png">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/grafica.css">
   <link rel="stylesheet" href="css/impresion.css">
 </head>
 <body>
@@ -55,6 +56,7 @@
     <symbol id="i-pago-credito" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M17 11h5M19.5 8.5v5"/></symbol>
     <symbol id="i-movimientos" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
     <symbol id="i-inyeccion" viewBox="0 0 24 24"><path d="m18 2 4 4"/><path d="m17 7 3-3"/><path d="M19 9 8.7 19.3a2.4 2.4 0 0 1-3.4 0l-.6-.6a2.4 2.4 0 0 1 0-3.4L15 5"/><path d="m9 11 4 4"/><path d="m5 19-3 3"/><path d="m14 4 6 6"/></symbol>
+    <symbol id="i-gastos" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/></symbol>
     <symbol id="i-cotizar" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></symbol>
   </svg>
 
@@ -76,6 +78,7 @@
       <button class="pestania" data-seccion="productos"><svg class="icono"><use href="#i-caja"/></svg>Productos <small>F5</small></button>
       <button class="pestania" data-seccion="clientes"><svg class="icono"><use href="#i-clientes"/></svg>Clientes <small>F6</small></button>
       <button class="pestania" data-seccion="corte"><svg class="icono"><use href="#i-corte"/></svg>Corte <small>F7</small></button>
+      <button class="pestania" data-seccion="gastos"><svg class="icono"><use href="#i-gastos"/></svg>Gastos</button>
       <button class="pestania" data-seccion="reportes"><svg class="icono"><use href="#i-reportes"/></svg>Reportes <small>F8</small></button>
       <button class="pestania" data-seccion="apoyos"><svg class="icono"><use href="#i-apoyos"/></svg>Apoyos <small>F9</small><span id="aviso-apoyos" class="globo-aviso" hidden></span></button>
       <button class="pestania solo-administrador" data-seccion="movimientos" hidden><svg class="icono"><use href="#i-movimientos"/></svg>Movimientos<span id="aviso-supervision" class="globo-aviso" hidden></span></button>
@@ -89,16 +92,15 @@
       <div class="captura-venta">
         <input type="text" id="entrada-codigo" class="entrada-codigo" aria-label="Código del producto"
                placeholder="Escanea el código de barras o escribe y presiona Enter…" autocomplete="off">
-        <div class="ayuda-teclas">
-          <span><b>F3</b> Buscar producto</span>
-          <span><b>Ins</b> Artículo común</span>
-          <span><b>F10</b> Cóctel</span>
+        <!-- Solo lo que no tiene botón (F3, Ins, F10, F12, F4 y Ctrl+N ya dicen su tecla en su botón), de lo más
+             a lo menos usado: si no caben todas en un renglón se esconden las del final (venta.js) -->
+        <div class="ayuda-teclas una-linea" id="ayuda-teclas-venta">
           <span><b>Doble clic</b> en el precio: cambiarlo</span>
           <span><b>F11</b> Precio mayoreo</span>
           <span><b>Supr</b> Quitar renglón</span>
-          <span><b>F12</b> Cobrar</span>
-          <span><b>F4</b> Cancelar venta</span>
-          <span><b>Ctrl+N</b> Nuevo ticket</span>
+          <span><b>+ / −</b> Una pieza más o menos</span>
+          <span><b>Ctrl+Tab</b> Cambiar de ticket</span>
+          <span><b>Doble clic</b> en un ticket: nombrarlo</span>
         </div>
         <div id="franja-capturas" class="franja-aviso franja-caja" hidden>
           <span id="texto-capturas"></span>
@@ -418,12 +420,64 @@
     <div id="apoyos-editor" hidden></div>
   </main>
 
+  <!-- ============ GASTOS (cualquier usuario: los de esta farmacia) ============ -->
+  <main id="seccion-gastos" class="seccion">
+    <div class="encabezado-seccion">
+      <h2>Gastos <small id="gastos-sucursal" class="texto-suave"></small></h2>
+    </div>
+    <div class="zona-gastos">
+      <section class="tarjeta">
+        <h3>Anotar un gasto</h3>
+        <form id="form-gasto" class="form-gasto" autocomplete="off">
+          <label>¿En qué se gastó?
+            <input id="gasto-descripcion" class="entrada" list="gasto-sugerencias" maxlength="150" placeholder="Por ejemplo: Luz, Agua, Garrafón, Limpieza…">
+          </label>
+          <datalist id="gasto-sugerencias"></datalist>
+          <div class="fila-gasto">
+            <label>Monto <input id="gasto-monto" class="entrada num" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+            <label>Fecha <input id="gasto-fecha" class="entrada" type="date"></label>
+          </div>
+          <fieldset class="forma-gasto">
+            <legend>¿Cómo se pagó?</legend>
+            <label class="opcion-gasto"><input type="radio" name="gasto-forma" value="caja"><span><b>Con dinero de la caja</b><small>Sale en el corte de hoy como salida de efectivo</small></span></label>
+            <label class="opcion-gasto"><input type="radio" name="gasto-forma" value="aparte" checked><span><b>Aparte</b><small>Transferencia, tarjeta o dinero que no salió de la caja</small></span></label>
+          </fieldset>
+          <div id="gasto-error" class="mensaje-error" hidden></div>
+          <button class="boton primario grande" type="submit"><svg class="icono"><use href="#i-check"/></svg>Guardar gasto</button>
+          <p class="texto-suave nota-gasto">El pago de mercancía a un proveedor no es un gasto: va en <b>Corte → Salida de efectivo</b>.</p>
+        </form>
+      </section>
+      <section class="tarjeta">
+        <div class="encabezado-gastos">
+          <h3>Gastos de esta farmacia</h3>
+          <select id="gastos-periodo" class="entrada" aria-label="Periodo">
+            <option value="mes">Este mes</option>
+            <option value="semana">Últimos 7 días</option>
+            <option value="mes_pasado">El mes pasado</option>
+          </select>
+        </div>
+        <div class="sup-datos gastos-datos">
+          <span><small>Total</small><b id="gastos-total">$0.00</b></span>
+          <span><small>Gastos anotados</small><b id="gastos-num">0</b></span>
+        </div>
+        <div class="contenedor-tabla">
+          <table class="tabla">
+            <thead><tr><th>Fecha</th><th>Descripción</th><th class="num">Monto</th><th>Cómo se pagó</th><th>Anotó</th><th></th></tr></thead>
+            <tbody id="gastos-cuerpo"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
   <!-- ============ MOVIMIENTOS (administradores y jefe) ============ -->
   <main id="seccion-movimientos" class="seccion">
     <div class="encabezado-seccion">
       <h2 id="sup-titulo">Movimientos</h2>
       <div class="acciones vista-sup-toggle">
         <button class="boton solo-jefe" data-vista-sup="resumen" type="button" hidden>Resumen</button>
+        <button class="boton solo-jefe" data-vista-sup="recomendaciones" type="button" hidden>Recomendaciones</button>
+        <button class="boton solo-jefe" data-vista-sup="gastos" type="button" hidden>Gastos</button>
         <button class="boton" data-vista-sup="movimientos" type="button">Movimientos</button>
         <button class="boton" data-vista-sup="conteos" type="button">Inventarios</button>
         <button class="boton solo-jefe" data-vista-sup="semana" type="button" hidden>Revisión semanal</button>
@@ -473,7 +527,7 @@
       <div class="acciones sup-mas"><button id="sup-mov-mas" class="boton" type="button" hidden>Cargar más</button></div>
     </div>
 
-    <!-- Inventarios (mañana, tarde y completos): avance, exactitud, diferencias por autorizar y la lista de cada farmacia -->
+    <!-- Inventarios (mañana y tarde): avance, exactitud, diferencias por autorizar y la lista de cada farmacia -->
     <div id="sup-conteos" class="vista-sup" hidden>
       <div class="zona-sup-conteos">
         <div class="tarjeta">
@@ -491,6 +545,93 @@
           <h3>Detalle</h3>
           <p class="texto-suave">Elige un inventario de la lista para ver lo que se contó.</p>
         </div>
+      </div>
+    </div>
+
+    <!-- Gastos de todas las farmacias (solo el jefe): la estadística y lo que queda de cada mes -->
+    <div id="sup-gastos" class="vista-sup" hidden>
+      <div class="acciones sup-filtros">
+        <select id="sup-gas-sucursal" class="entrada" aria-label="Farmacia"></select>
+        <select id="sup-gas-periodo" class="entrada" aria-label="Periodo">
+          <option value="semana">Últimos 7 días</option><option value="mes" selected>Este mes</option>
+          <option value="mes_pasado">El mes pasado</option><option value="anio">Este año</option>
+        </select>
+        <button id="sup-gas-actualizar" class="boton" type="button">Actualizar</button>
+        <button id="sup-gas-agregar" class="boton primario" type="button"><svg class="icono"><use href="#i-mas"/></svg>Agregar gasto</button>
+      </div>
+      <div id="sup-gas-datos" class="sup-datos sup-gas-datos"></div>
+      <div class="zona-sup-gastos">
+        <div class="tarjeta">
+          <h3>Lo que queda cada mes</h3>
+          <div id="sup-gas-grafica"></div>
+          <div class="contenedor-tabla">
+            <table class="tabla">
+              <thead><tr><th>Mes</th><th class="num">Vendido</th><th class="num">Costo</th><th class="num">Utilidad</th><th class="num">Gastos</th><th class="num">Queda</th></tr></thead>
+              <tbody id="sup-gas-meses"></tbody>
+            </table>
+          </div>
+          <p class="texto-suave sup-gas-nota">Utilidad = lo vendido menos lo que costó. Queda = la utilidad menos los gastos. Las ventas cuentan desde que se usa el sistema.</p>
+        </div>
+        <div class="tarjeta">
+          <h3>En qué se gasta más</h3>
+          <div class="contenedor-tabla">
+            <table class="tabla">
+              <thead><tr><th>Descripción</th><th class="num">Veces</th><th class="num">Total</th><th class="num">Del total</th></tr></thead>
+              <tbody id="sup-gas-mas"></tbody>
+            </table>
+          </div>
+          <h3>Por farmacia</h3>
+          <div class="contenedor-tabla">
+            <table class="tabla">
+              <thead><tr><th>Farmacia</th><th class="num">Gastos</th><th class="num">Total</th></tr></thead>
+              <tbody id="sup-gas-sucursales"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="tarjeta">
+        <h3>Los gastos</h3>
+        <div class="contenedor-tabla">
+          <table class="tabla">
+            <thead><tr><th>Fecha</th><th>Farmacia</th><th>Descripción</th><th class="num">Monto</th><th>Cómo se pagó</th><th>Anotó</th><th></th></tr></thead>
+            <tbody id="sup-gas-cuerpo"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recomendaciones (solo el jefe): qué pedir, lo más vendido, lo que sube y baja, lo que no se mueve y la temporada -->
+    <div id="sup-recomendaciones" class="vista-sup" hidden>
+      <div class="acciones sup-filtros">
+        <select id="sup-rec-sucursal" class="entrada" aria-label="Farmacia"></select>
+        <select id="sup-rec-dias" class="entrada" aria-label="Pedir para">
+          <option value="3">Pedir para 3 días</option><option value="7" selected>Pedir para 1 semana</option>
+          <option value="15">Pedir para 15 días</option><option value="30">Pedir para 1 mes</option>
+        </select>
+        <select id="sup-rec-periodo" class="entrada" aria-label="Periodo" hidden>
+          <option value="1">La semana pasada</option><option value="4" selected>Últimas 4 semanas</option>
+          <option value="13">Últimos 3 meses</option><option value="52">Último año</option>
+        </select>
+        <select id="sup-rec-depto" class="entrada" aria-label="Departamento"><option value="">Todos los departamentos</option></select>
+        <input type="search" id="sup-rec-buscar" class="entrada" placeholder="Buscar producto" maxlength="60" autocomplete="off">
+        <button id="sup-rec-actualizar" class="boton" type="button">Actualizar</button>
+      </div>
+      <div class="acciones vista-sup-toggle sup-rec-secciones" role="tablist" aria-label="Qué ver">
+        <button class="boton" data-sup-rec="pedir" type="button" role="tab">Qué pedir</button>
+        <button class="boton" data-sup-rec="vendidos" type="button" role="tab">Lo más vendido</button>
+        <button class="boton" data-sup-rec="tendencia" type="button" role="tab">Sube y baja</button>
+        <button class="boton" data-sup-rec="quieto" type="button" role="tab">No se mueve</button>
+        <button class="boton" data-sup-rec="temporada" type="button" role="tab">Temporada</button>
+      </div>
+      <div id="sup-rec-resumen" class="sup-datos sup-rec-resumen" hidden></div>
+      <p id="sup-rec-explicacion" class="sup-rec-explicacion"></p>
+      <div class="acciones sup-rec-botones">
+        <button id="sup-rec-imprimir" class="boton" type="button">Imprimir</button>
+        <button id="sup-rec-excel" class="boton" type="button">Pasar a Excel</button>
+        <span class="texto-suave">Toca un producto para ver por qué y sus semanas.</span>
+      </div>
+      <div class="contenedor-tabla">
+        <table class="tabla tabla-recomendaciones"><thead id="sup-rec-cabeza"></thead><tbody id="sup-rec-cuerpo"></tbody></table>
       </div>
     </div>
 
@@ -574,7 +715,7 @@
       <div class="tarjeta">
         <h3>Sucursales <button id="boton-nueva-sucursal" class="boton primario chico"><svg class="icono"><use href="#i-mas"/></svg>Nueva</button></h3>
         <table class="tabla">
-          <thead><tr><th>Nombre</th><th>Dirección</th><th>Teléfono</th><th></th></tr></thead>
+          <thead><tr><th>Nombre</th><th>Dirección</th><th>Teléfono</th><th>RFC</th><th></th></tr></thead>
           <tbody id="cuerpo-sucursales"></tbody>
         </table>
       </div>
@@ -590,9 +731,10 @@
         <form id="form-config" class="form-config">
           <label>Nombre del negocio <input type="text" id="cfg-nombre" class="entrada" maxlength="120"></label>
           <label>Lema <input type="text" id="cfg-encabezado" class="entrada" maxlength="120"></label>
-          <label>RFC (opcional) <input type="text" id="cfg-rfc" class="entrada" maxlength="20"></label>
+          <label>RFC general (si la sucursal no tiene el suyo) <input type="text" id="cfg-rfc" class="entrada" maxlength="20"></label>
           <label>Agradecimiento <input type="text" id="cfg-mensaje" class="entrada" maxlength="150"></label>
           <label>Pie del ticket <input type="text" id="cfg-pie" class="entrada" maxlength="200"></label>
+          <label>Aviso al final del ticket <input type="text" id="cfg-aviso" class="entrada" maxlength="150" placeholder="Vacío: sale la fecha de impresión"></label>
           <label>Ancho del papel
             <select id="cfg-ancho" class="entrada">
               <option value="80">80 mm</option><option value="58">58 mm</option><option value="otro">Otro ancho…</option>
@@ -660,8 +802,10 @@
   <script src="js/productos.js"></script>
   <script src="js/clientes.js"></script>
   <script src="js/corte.js"></script>
+  <script src="js/gastos.js"></script>
   <script src="js/reportes.js"></script>
   <script src="js/apoyos.js"></script>
+  <script src="js/grafica-semanas.js"></script>
   <script src="js/supervision.js"></script>
   <script src="js/admin.js"></script>
 </body>

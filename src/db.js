@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS sucursales (
   nombre TEXT NOT NULL,
   direccion TEXT DEFAULT '',
   telefono TEXT DEFAULT '',
+  rfc TEXT NOT NULL DEFAULT '',
   es_central INTEGER NOT NULL DEFAULT 0,
   activa INTEGER NOT NULL DEFAULT 1
 );
@@ -399,6 +400,8 @@ function agregarColumna(tabla, columna, definicion) {
 
 // Migraciones para bases de datos creadas antes de estas columnas
 agregarColumna('clientes', 'notas', "TEXT DEFAULT ''");
+// El RFC de cada farmacia, para su ticket (lo copia de la central)
+agregarColumna('sucursales', 'rfc', "TEXT NOT NULL DEFAULT ''");
 agregarColumna('clientes', 'credito_autorizado', 'INTEGER NOT NULL DEFAULT 0');
 agregarColumna('sesiones', 'apertura_id', 'INTEGER REFERENCES aperturas_caja(id)');
 // Cuándo se decidió seguir con un turno de otro día al que no se le hizo su corte
@@ -554,6 +557,29 @@ CREATE INDEX IF NOT EXISTS idx_prestamos_subir ON prestamos(subir);
 CREATE INDEX IF NOT EXISTS idx_prestamo_detalle ON prestamo_detalle(prestamo_id);
 `);
 agregarColumna('venta_detalle', 'prestamo_detalle_id', 'INTEGER');
+
+// Gastos de la farmacia (luz, agua, sueldos…): los anota cualquier cajero, se suben solos a la central para la
+// estadística del jefe. Lo que se paga con dinero de la caja también es una salida de efectivo del corte.
+db.exec(`
+CREATE TABLE IF NOT EXISTS gastos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sucursal_id INTEGER NOT NULL REFERENCES sucursales(id),
+  usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+  fecha TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  descripcion TEXT NOT NULL,
+  monto REAL NOT NULL CHECK (monto > 0),
+  forma_pago TEXT NOT NULL DEFAULT 'aparte' CHECK (forma_pago IN ('caja', 'aparte')),
+  movimiento_caja_id INTEGER REFERENCES movimientos_caja(id),
+  cancelado INTEGER NOT NULL DEFAULT 0,
+  cancelado_por INTEGER REFERENCES usuarios(id),
+  cancelado_fecha TEXT,
+  motivo_cancelacion TEXT NOT NULL DEFAULT '',
+  creado TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  subir INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_gastos_sucursal_fecha ON gastos(sucursal_id, fecha);
+CREATE INDEX IF NOT EXISTS idx_gastos_subir ON gastos(subir);
+`);
 
 // Apoyos y pedidos descargados antes con fechas de la central en UTC ('2026-09-12T18:26:55+00:00'):
 // se pasan a hora local 'AAAA-MM-DD HH:MM:SS' como el resto del sistema

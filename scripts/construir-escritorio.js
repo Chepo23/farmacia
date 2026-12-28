@@ -24,9 +24,32 @@ const REPO = path.join(__dirname, '..');
 const FUENTE = path.join(REPO, 'escritorio');
 const BASE = path.resolve(process.env.FARMACIA_CONSTRUCCION || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'farmacia-construccion'));
 const SOLO_CARPETA = process.argv.includes('--carpeta');
-// Archivos que el servidor comparte con la función del celular (lo del jefe y la búsqueda de productos): viajan
-// en la misma ruta relativa
-const COMPARTIDOS = ['supervision', 'ventas', 'busqueda'].map((modulo) => `supabase/functions/movil/${modulo}.mjs`);
+// Archivos que el servidor comparte con la función del celular (lo del jefe): viajan en la misma ruta
+// relativa. Salen de lo que pide el código del servidor (src) y de lo que esos archivos importan, para que
+// ninguno se quede fuera del instalador (si falta uno, el programa no arranca).
+function compartidosDelServidor() {
+  const encontrados = new Set();
+  const agregar = (archivo) => {
+    const relativo = path.relative(REPO, archivo).split(path.sep).join('/');
+    if (encontrados.has(relativo) || !fs.existsSync(archivo)) return;
+    encontrados.add(relativo);
+    for (const m of fs.readFileSync(archivo, 'utf8').matchAll(/from\s+['"](\.\/[\w-]+\.mjs)['"]/g)) agregar(path.resolve(path.dirname(archivo), m[1]));
+  };
+  const revisar = (carpeta) => {
+    for (const nombre of fs.readdirSync(carpeta)) {
+      const ruta = path.join(carpeta, nombre);
+      if (fs.statSync(ruta).isDirectory()) revisar(ruta);
+      else if (nombre.endsWith('.js')) {
+        for (const m of fs.readFileSync(ruta, 'utf8').matchAll(/require\(['"]((?:\.\.\/)+supabase\/functions\/movil\/[\w-]+\.mjs)['"]\)/g)) {
+          agregar(path.resolve(path.dirname(ruta), m[1]));
+        }
+      }
+    }
+  };
+  revisar(path.join(REPO, 'src'));
+  return [...encontrados].sort();
+}
+const COMPARTIDOS = compartidosDelServidor();
 
 function paso(texto) {
   console.log(`\n▶ ${texto}`);

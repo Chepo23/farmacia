@@ -41,6 +41,9 @@ app.use('/api/bitacora', requiereSesion, require('./src/routes/bitacora'));
 app.use('/api/supervision', requiereSesion, require('./src/routes/supervision'));
 app.use('/api/conteos', requiereSesion, require('./src/routes/conteos'));
 app.use('/api/ventas-central', requiereSesion, require('./src/routes/ventas-central'));
+app.use('/api/recomendaciones', requiereSesion, require('./src/routes/recomendaciones'));
+app.use('/api/gastos', requiereSesion, require('./src/routes/gastos'));
+app.use('/api/gastos-central', requiereSesion, require('./src/routes/gastos-central'));
 app.use('/api/celulares', requiereSesion, require('./src/routes/celulares'));
 app.use('/api/respaldos', requiereSesion, require('./src/routes/respaldos'));
 // Solo para el programa de escritorio, desde esta misma computadora

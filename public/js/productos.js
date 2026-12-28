@@ -364,7 +364,7 @@ async function mostrarBajoMinimo() {
     return;
   }
   abrirModal(`
-    <h3>Productos bajo mínimo — ${escaparHtml(App.usuario.sucursal)}</h3>
+    <h3>Productos bajo mínimo — ${escaparHtml(App.usuario.sucursal)}${filas.length ? ` (${filas.length.toLocaleString('es-MX')})` : ''}</h3>
     ${filas.length === 0 ? '<p>Ningún producto está por debajo de su mínimo. 👍</p>' : `
     <div class="contenedor-tabla">
       <table class="tabla">

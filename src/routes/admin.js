@@ -20,11 +20,11 @@ const nombreSucursal = (id) => db.prepare('SELECT nombre FROM sucursales WHERE i
 
 function guardarSucursalLocal(s) {
   db.prepare(
-    `INSERT INTO sucursales (id, nombre, direccion, telefono, es_central, activa)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO sucursales (id, nombre, direccion, telefono, rfc, es_central, activa)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET nombre = excluded.nombre, direccion = excluded.direccion,
-       telefono = excluded.telefono, es_central = excluded.es_central, activa = excluded.activa`
-  ).run(Number(s.id), s.nombre, s.direccion || '', s.telefono || '', s.es_central ? 1 : 0, s.activa === false || s.activa === 0 ? 0 : 1);
+       telefono = excluded.telefono, rfc = excluded.rfc, es_central = excluded.es_central, activa = excluded.activa`
+  ).run(Number(s.id), s.nombre, s.direccion || '', s.telefono || '', s.rfc || '', s.es_central ? 1 : 0, s.activa === false || s.activa === 0 ? 0 : 1);
 }
 
 function guardarUsuarioLocal(u) {
@@ -42,17 +42,23 @@ function guardarUsuarioLocal(u) {
 }
 
 function sucursalesLocales() {
-  return db.prepare('SELECT id, nombre, direccion, telefono, es_central, activa FROM sucursales WHERE activa = 1 ORDER BY id').all();
+  return db.prepare('SELECT id, nombre, direccion, telefono, rfc, es_central, activa FROM sucursales WHERE activa = 1 ORDER BY id').all();
 }
 
 function validarSucursal(body) {
   const nombre = String(body?.nombre || '').trim();
   if (!nombre) return { error: 'El nombre es obligatorio' };
-  return {
+  const datos = {
     nombre: nombre.slice(0, 120),
     direccion: String(body.direccion || '').trim().slice(0, 200),
     telefono: String(body.telefono || '').trim().slice(0, 40),
   };
+  // El RFC de la farmacia (sale en su ticket): 12 o 13 letras y números, o vacío. Si no viene, no se toca.
+  if (body.rfc !== undefined) {
+    datos.rfc = String(body.rfc || '').toUpperCase().replace(/[^A-Z0-9&Ñ]/g, '');
+    if (datos.rfc && (datos.rfc.length < 12 || datos.rfc.length > 13)) return { error: 'El RFC lleva 12 o 13 letras y números' };
+  }
+  return datos;
 }
 
 // Lista de sucursales (visible para todos, se usa en filtros y consultas)
@@ -92,8 +98,8 @@ router.post('/sucursales', requiereAdmin, manejar(async (req, res) => {
     id = fila.id;
   } else {
     revisarNombre(sucursalesLocales());
-    id = db.prepare('INSERT INTO sucursales (nombre, direccion, telefono, es_central, activa) VALUES (?, ?, ?, 0, 1)')
-      .run(datos.nombre, datos.direccion, datos.telefono).lastInsertRowid;
+    id = db.prepare('INSERT INTO sucursales (nombre, direccion, telefono, rfc, es_central, activa) VALUES (?, ?, ?, ?, 0, 1)')
+      .run(datos.nombre, datos.direccion, datos.telefono, datos.rfc || '').lastInsertRowid;
   }
   bitacora.registrar({ usuario: req.usuario, sucursal_id: id, tipo: 'sucursal_alta', descripcion: datos.nombre, detalle: { sucursal_id: Number(id), ...datos } });
   res.json({ ok: true, id });
@@ -103,21 +109,21 @@ router.put('/sucursales/:id', requiereAdmin, manejar(async (req, res) => {
   const datos = validarSucursal(req.body);
   if (datos.error) return res.status(400).json({ error: datos.error });
   const id = Number(req.params.id);
-  const antes = db.prepare('SELECT nombre, direccion, telefono FROM sucursales WHERE id = ?').get(id);
+  const antes = db.prepare('SELECT nombre, direccion, telefono, rfc FROM sucursales WHERE id = ?').get(id);
   if (modoCentral()) {
     const { data } = await consultar(sb().from('sucursales').update({ ...datos, updated_at: new Date().toISOString() }).eq('id', id).select());
     if (!data || !data.length) return res.status(404).json({ error: 'Sucursal no encontrada' });
     guardarSucursalLocal(data[0]);
   } else {
-    const info = db.prepare('UPDATE sucursales SET nombre = ?, direccion = ?, telefono = ? WHERE id = ?')
-      .run(datos.nombre, datos.direccion, datos.telefono, id);
+    const info = db.prepare('UPDATE sucursales SET nombre = ?, direccion = ?, telefono = ?, rfc = COALESCE(?, rfc) WHERE id = ?')
+      .run(datos.nombre, datos.direccion, datos.telefono, datos.rfc ?? null, id);
     if (!info.changes) return res.status(404).json({ error: 'Sucursal no encontrada' });
   }
-  const cambios = antes ? ['nombre', 'direccion', 'telefono'].filter((c) => String(antes[c] || '') !== datos[c]) : [];
+  const cambios = antes ? ['nombre', 'direccion', 'telefono', 'rfc'].filter((c) => c in datos && String(antes[c] || '') !== datos[c]) : [];
   if (cambios.length) {
     bitacora.registrar({
       usuario: req.usuario, sucursal_id: id, tipo: 'sucursal_cambio',
-      descripcion: `${datos.nombre}: ${cambios.map((c) => `${c === 'direccion' ? 'dirección' : c === 'telefono' ? 'teléfono' : c} "${antes[c] || ''}" → "${datos[c]}"`).join(', ')}`,
+      descripcion: `${datos.nombre}: ${cambios.map((c) => `${{ direccion: 'dirección', telefono: 'teléfono', rfc: 'RFC' }[c] || c} "${antes[c] || ''}" → "${datos[c]}"`).join(', ')}`,
       detalle: { sucursal_id: id, antes, despues: datos },
     });
   }

@@ -119,13 +119,13 @@ async function asegurarSucursales(ids) {
   try {
     const { data } = await consultar(sb().from('sucursales').select('*').in('id', faltan));
     const guardar = db.prepare(
-      `INSERT INTO sucursales (id, nombre, direccion, telefono, es_central, activa) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO sucursales (id, nombre, direccion, telefono, rfc, es_central, activa) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET nombre = excluded.nombre, direccion = excluded.direccion,
-         telefono = excluded.telefono, es_central = excluded.es_central, activa = excluded.activa`
+         telefono = excluded.telefono, rfc = excluded.rfc, es_central = excluded.es_central, activa = excluded.activa`
     );
     db.transaction(() => {
       for (const s of data || []) {
-        guardar.run(Number(s.id), s.nombre, s.direccion || '', s.telefono || '', s.es_central ? 1 : 0, s.activa === false ? 0 : 1);
+        guardar.run(Number(s.id), s.nombre, s.direccion || '', s.telefono || '', s.rfc || '', s.es_central ? 1 : 0, s.activa === false ? 0 : 1);
       }
     })();
   } catch (error) {
@@ -138,14 +138,14 @@ async function sincronizarSucursales() {
   if (!modoCentral()) return { sucursales: 0 };
   const { data } = await consultar(sb().from('sucursales').select('*').order('id'));
   const guardar = db.prepare(
-    `INSERT INTO sucursales (id, nombre, direccion, telefono, es_central, activa) VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO sucursales (id, nombre, direccion, telefono, rfc, es_central, activa) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET nombre = excluded.nombre, direccion = excluded.direccion,
-       telefono = excluded.telefono, es_central = excluded.es_central, activa = excluded.activa`
+       telefono = excluded.telefono, rfc = excluded.rfc, es_central = excluded.es_central, activa = excluded.activa`
   );
   const ids = (data || []).map((s) => Number(s.id));
   db.transaction(() => {
     for (const s of data || []) {
-      guardar.run(Number(s.id), s.nombre, s.direccion || '', s.telefono || '', s.es_central ? 1 : 0, s.activa === false ? 0 : 1);
+      guardar.run(Number(s.id), s.nombre, s.direccion || '', s.telefono || '', s.rfc || '', s.es_central ? 1 : 0, s.activa === false ? 0 : 1);
     }
     // Sucursales que solo existen en esta computadora (las que crea la instalación nueva): fuera de las listas
     if (ids.length) {

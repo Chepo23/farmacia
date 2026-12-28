@@ -11,6 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&family=Inter:wght@400;500;600;700;800&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/movil.css">
+  <link rel="stylesheet" href="css/grafica.css">
   <!-- app-instalable: aquí el armado de la app en la nube agrega el manifiesto y los íconos -->
 </head>
 <body>
@@ -40,6 +41,8 @@
     <symbol id="i-puntos" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
     <symbol id="i-estrella" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
     <symbol id="i-alerta" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+    <symbol id="i-gastos" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/></symbol>
+    <symbol id="i-tendencia" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></symbol>
     <symbol id="i-lista" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></symbol>
     <symbol id="i-caja" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></symbol>
     <symbol id="i-ajustes" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
@@ -195,13 +198,14 @@
     <section id="vista-mas" class="m-vista" hidden>
       <div id="mas-menu" class="m-menu-mas">
         <button data-mas="ventas"><svg class="icono"><use href="#i-precio"/></svg><span><b>Ventas y utilidad</b><small>De todas las farmacias: por día, cajero, departamento y lo más vendido</small></span></button>
+        <button data-mas="recomendaciones"><svg class="icono"><use href="#i-tendencia"/></svg><span><b>Recomendaciones</b><small>Qué pedir, lo más vendido, lo que sube o baja y lo que no se mueve</small></span></button>
+        <button data-mas="gastos"><svg class="icono"><use href="#i-gastos"/></svg><span><b>Gastos</b><small>Lo que gasta cada farmacia y lo que queda de cada mes</small></span></button>
         <button data-mas="cortes"><svg class="icono"><use href="#i-lista"/></svg><span><b>Cortes de caja</b><small>De cada farmacia, con lo que faltó o sobró</small></span></button>
         <button data-mas="creditos"><svg class="icono"><use href="#i-historial"/></svg><span><b>Créditos de clientes</b><small>Quién debe y cuánto en cada farmacia</small></span></button>
         <button data-mas="inventario"><svg class="icono"><use href="#i-caja"/></svg><span><b>Inventario de las sucursales</b><small>Valor, bajo mínimo, agotados, negativos y sin movimiento</small></span></button>
-        <button data-mas="semana"><svg class="icono"><use href="#i-lista"/></svg><span><b>Revisión semanal</b><small>Cada turno de la semana: qué faltó, quién contó y quién cobró</small></span></button>
-        <button data-mas="conteos"><svg class="icono"><use href="#i-contar"/></svg><span><b>Inventarios</b><small>Mañana, tarde y completos: avance y diferencias</small></span><span id="mas-globo-conteos" class="m-globo" hidden></span></button>
+        <button data-mas="semana"><svg class="icono"><use href="#i-lista"/></svg><span><b>Revisión semanal</b><small>Cada turno de la semana: qué faltó, quién contó y quién cobró. Toca un turno para ver su detalle</small></span><span id="mas-globo-conteos" class="m-globo" hidden></span></button>
         <button data-mas="cambios"><svg class="icono"><use href="#i-historial"/></svg><span><b>Registro de cambios</b><small>Precios, altas, usuarios, cancelaciones, cortes y efectivo</small></span></button>
-        <button data-mas="lista"><svg class="icono"><use href="#i-ajustes"/></svg><span><b>Lista del inventario</b><small>Qué productos cuenta cada farmacia, turnos e inventario completo</small></span></button>
+        <button data-mas="lista"><svg class="icono"><use href="#i-ajustes"/></svg><span><b>Lista del inventario</b><small>Qué productos cuenta cada farmacia y a qué hora empieza la tarde</small></span></button>
         <button data-mas="recibir"><svg class="icono"><use href="#i-recibir"/></svg><span><b>Recibir mercancía</b><small>Entrada de lo que llegó</small></span></button>
         <button data-mas="contar"><svg class="icono"><use href="#i-contar"/></svg><span><b>Contar</b><small>Inventario del turno o un estante</small></span></button>
       </div>
@@ -254,7 +258,7 @@
   <nav class="m-nav">
     <button data-vista="inicio" hidden><svg class="icono"><use href="#i-inicio"/></svg>Inicio<span id="nav-inicio" class="m-globo" hidden></span></button>
     <button data-vista="consultar" class="activa"><svg class="icono"><use href="#i-buscar"/></svg>Consultar</button>
-    <button data-vista="movimientos" hidden><svg class="icono"><use href="#i-movimientos"/></svg>Movimientos</button>
+    <button data-vista="movimientos" hidden><svg class="icono"><use href="#i-movimientos"/></svg><span class="largo">Movimientos</span><span class="corto">Movs.</span></button>
     <button data-vista="cotizar" hidden><svg class="icono"><use href="#i-cotizar"/></svg>Cotizar<span id="nav-cotizar" class="m-globo" hidden></span></button>
     <button data-vista="recibir" hidden><svg class="icono"><use href="#i-recibir"/></svg>Recibir<span id="nav-recibir" class="m-globo" hidden></span></button>
     <button data-vista="contar" hidden><svg class="icono"><use href="#i-contar"/></svg>Contar<span id="nav-contar" class="m-globo" hidden></span></button>
@@ -291,6 +295,7 @@
   <script src="js/escaner.js"></script>
   <script src="js/movil.js"></script>
   <script src="js/movil-conteo.js"></script>
+  <script src="js/grafica-semanas.js"></script>
   <script src="js/movil-jefe.js"></script>
 </body>
 </html>

@@ -42,14 +42,23 @@ test('la configuración del instalador incluye el servidor y protege el ejecutab
   assert.match(paquete.version, /^\d+\.\d+\.\d+$/);
 });
 
-test('el servidor del programa lleva lo que comparte con la función del celular', () => {
+test('el servidor del programa lleva todo lo que comparte con la función del celular', () => {
   const repo = path.join(__dirname, '..');
-  // Todo lo que algún archivo de src/ pide de supabase/functions: si faltara uno, el programa instalado no abre
-  const usados = new Set();
-  for (const archivo of fs.readdirSync(path.join(repo, 'src'), { recursive: true }).filter((a) => a.endsWith('.js'))) {
-    const codigo = fs.readFileSync(path.join(repo, 'src', archivo), 'utf8');
-    for (const [, ruta] of codigo.matchAll(/require\('(?:\.\.\/)+(supabase\/functions\/[^']+)'\)/g)) usados.add(ruta);
-  }
-  assert.deepEqual([...usados].sort(), [...COMPARTIDOS].sort());
   for (const archivo of COMPARTIDOS) assert.ok(fs.existsSync(path.join(repo, archivo)), archivo);
+  // Cada archivo de la función del celular que pide el servidor va en el instalador (si falta, no arranca)
+  const pedidos = new Set();
+  const revisar = (carpeta) => {
+    for (const nombre of fs.readdirSync(carpeta)) {
+      const ruta = path.join(carpeta, nombre);
+      if (fs.statSync(ruta).isDirectory()) revisar(ruta);
+      else if (nombre.endsWith('.js')) {
+        for (const m of fs.readFileSync(ruta, 'utf8').matchAll(/require\(['"][./]*supabase\/functions\/movil\/([\w-]+\.mjs)['"]\)/g)) pedidos.add(`supabase/functions/movil/${m[1]}`);
+      }
+    }
+  };
+  revisar(path.join(repo, 'src'));
+  assert.ok(pedidos.size >= 3);
+  for (const archivo of pedidos) assert.ok(COMPARTIDOS.includes(archivo), `el instalador lleva ${archivo}`);
+  assert.ok(COMPARTIDOS.includes('supabase/functions/movil/recomendaciones.mjs'));
+  assert.ok(!COMPARTIDOS.includes('supabase/functions/movil/manejador.mjs'), 'lo que solo usa el celular no va');
 });

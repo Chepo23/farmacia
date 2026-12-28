@@ -1,6 +1,7 @@
 # Inyecciones: cócteles y venta por caja
 
-Desde la versión 1.0.11. Resuelve dos cosas que pasan con las inyecciones:
+Desde la versión 1.0.11 (el cóctel cambió en la 1.0.14: ahora se arma en la caja). Resuelve dos cosas
+que pasan con las inyecciones:
 
 1. Hay ampolletas que llegan en caja con un solo código (el de la caja) y se venden sueltas.
 2. El **cóctel** (varias ampolletas para una sola inyección) tiene su propio precio, distinto a la suma
@@ -51,47 +52,39 @@ no se le pone caja.
 
 ## Cócteles
 
-### Darlos de alta (una sola vez, la central)
-
-En **Productos → Nuevo producto**:
-
-1. **Descripción**: el nombre del cóctel, por ejemplo *Cóctel ceftriaxona*.
-2. **Precio de venta**: el precio del cóctel. Incluye la jeringa y la aguja; la aplicación no se cobra.
-3. Marca **Es un cóctel de inyección**. No lleva código de barras ni inventario.
-
-Los dos de siempre:
-
-| Cóctel | Lleva | Precio |
-| --- | --- | --- |
-| Cóctel ceftriaxona | ceftriaxona + dexametasona + eucaliptine (+ jeringa y aguja) | $200 |
-| Cóctel lincomicina | lincomicina + dexametasona + eucaliptine (+ jeringa y aguja) | $150 |
-
-El cóctel **es un producto más** del catálogo (aparece en Productos y en la búsqueda F3 con la marca
-*Cóctel*); lo único distinto es cómo se cobra. El sistema no trae cócteles: los da de alta la central.
-El precio del cóctel se cambia como cualquier precio (Productos → Editar, o desde el celular del jefe).
-Solo la central da de alta o cambia cócteles.
+Desde la 1.0.14 el cóctel **se arma en la caja**: no hay que dar de alta cócteles en Productos.
 
 ### Cobrarlo en la caja
 
-1. Escanea lo que se usó: las ampolletas **de la marca que sean** (AMCEF o XENTRIAC, AMSA o ALIN…),
-   la **jeringa** (3, 5 o 10 ml) y la **aguja** si se usó.
-2. Toca el botón **Cóctel (F10)** del panel de la derecha de la venta (debajo de *Artículo común*), o la
-   tecla **F10**. No está en la barra de arriba: es un botón más de la venta, como *Buscar producto (F3)*.
-3. Elige el cóctel (o las teclas **1**, **2**). Si lo escaneado dice *ceftriaxona* o *lincomicina*,
-   ya viene elegido.
-4. Deja marcado lo que lleva la inyección. **Desmarca** lo que el cliente se lleva aparte (eso se cobra
-   a su precio normal). La ventana muestra cuánto sería por separado y cuánto como cóctel.
-5. **Enter**. En la venta aparece **Cóctel ceftriaxona $200.00** con lo que lleva debajo.
-   **Quitar cóctel** lo deshace.
-6. Cobra como siempre (**F12**). El ticket dice *Cóctel ceftriaxona $200.00* e *Incluye: …*.
+1. Toca el botón **Cóctel (F10)** del panel de la derecha de la venta (debajo de *Artículo común*), o la
+   tecla **F10**.
+2. La ventana ya trae la **inyección de siempre**: *AMCEF I.M 1G 3.5ML*, *DEXAMETASONA AMP. AMSA* y
+   *EUCALIPTINE AMP* (un clic en *Inyección de siempre* la quita o la vuelve a poner).
+3. Para cambiar algo: quita un producto con la **X** y busca otro escribiendo su nombre o su código
+   (**Enter** o clic para agregarlo). Por ejemplo, para el de lincomicina quita el AMCEF y agrega la
+   lincomicina. La **jeringa** y la **aguja** van incluidas: agrégalas aquí si se usaron.
+4. Elige el precio del cóctel: **$150**, **$200** (viene elegido) o **$250**. La aplicación no se cobra.
+5. **Enter** (o *Agregar al ticket*). En la venta aparece **Cóctel $200.00** con lo que lleva debajo,
+   una pieza de cada cosa (si lleva dos de algo, cambia la cantidad en el ticket). **Quitar cóctel** lo
+   deshace: lo que llevaba queda a su precio normal.
+6. Cobra como siempre (**F12**). El ticket dice *Cóctel $200.00* e *Incluye: …*.
 
-Si un cóctel lleva **una ampolleta de más** (pasa poco), desmárcala en el paso 4 y se cobra aparte.
+Si falta existencia de algo, la ventana lo dice y no agrega nada. Lo que el cliente se lleva aparte se
+escanea normal, fuera del cóctel.
+
+**La inyección de siempre se busca por su nombre exacto** en el catálogo. Si alguno de esos productos se
+renombra en Productos, la ventana avisa *No se encontró en el catálogo: …*; se puede agregar con el
+buscador y hay que avisar al técnico para que actualice el nombre. Los precios ($150, $200 y $250) también
+los cambia el técnico.
+
+Los productos marcados como *cóctel* de antes ya no hacen falta: si se escanea uno, se abre la ventana
+del cóctel.
 
 ### Qué pasa con el inventario y los reportes
 
 - El inventario descuenta **exactamente** lo que se escaneó. Si se cancela la venta, todo regresa.
 - En los reportes cada ampolleta aparece con **su parte** del precio del cóctel (repartido según su
-  precio normal), así la utilidad sale bien. En la central la descripción dice *(Cóctel ceftriaxona)*.
+  precio normal), así la utilidad sale bien. En la central la descripción dice *(Cóctel)*.
 - El historial de ventas marca cada renglón con su cóctel.
 
 ---
@@ -103,5 +96,8 @@ Si un cóctel lleva **una ampolleta de más** (pasa poco), desmárcala en el pas
 - El orden para actualizar: **1)** la base central, **2)** la función `movil`, **3)** la app del
   celular y **4)** el programa de cada computadora (1.0.11). Las computadoras con versiones anteriores
   siguen funcionando con la base ya actualizada.
-- La venta manda cada renglón con `caja: true` (cantidad en cajas) o con `coctel: { id, grupo }`; el
+- La venta manda cada renglón con `caja: true` (cantidad en cajas) o con `coctel: { id: null, grupo, precio }`
+  (precio 150, 200 o 250; los de antes mandaban `{ id, grupo }` con el producto cóctel del catálogo); el
   servidor pone los precios, reparte el del cóctel y revisa la existencia en piezas.
+- Los nombres de la inyección de siempre y los precios están en `public/js/venta.js` (`COCTEL_DE_SIEMPRE`,
+  `COCTEL_PRECIOS`) y los precios permitidos también en `src/routes/ventas.js` (`PRECIOS_COCTEL`).

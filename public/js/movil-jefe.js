@@ -1,5 +1,5 @@
 // Lo del jefe en el celular: Inicio (lo vendido hoy en cada sucursal, lo que falta autorizar y las
-// alertas), Movimientos como en Eleventa y "Más" (ventas y utilidad, cortes de caja, créditos,
+// alertas), Movimientos como en Eleventa y "Más" (ventas y utilidad, recomendaciones de qué pedir, cortes de caja, créditos,
 // inventario de las sucursales, inventarios del día con su autorización, registro de cambios y
 // productos por día). Los administradores también usan Movimientos (de su sucursal). Usa las
 // funciones de movil.js.
@@ -289,25 +289,6 @@ async function pantallaInventario() {
   }
 }
 
-const ESTADOS_CONTEO = { abierto: ['Contando', 'enviada'], por_autorizar: ['Falta ajustar', 'vencida'], cerrado: ['Terminado', 'vendida'], cancelado: ['Cancelado', 'cancelada'] };
-
-async function pantallaConteos() {
-  const caja = pantallaMas('Inventarios', 'Mañana, tarde y completos de cada sucursal');
-  try {
-    const conteos = await api('/api/conteos?limite=40');
-    pintarGlobosAutorizar(conteos.filter((c) => c.estado === 'por_autorizar').length);
-    caja.innerHTML = `<ul class="m-lista">${conteos.map((c) => {
-      const [texto, clase] = ESTADOS_CONTEO[c.estado] || [c.estado, ''];
-      return `<li><button class="m-cotizacion" data-conteo="${c.id}">
-        <span class="m-cotizacion-fila"><b>${escaparHtml(c.sucursal)} · ${escaparHtml(c.titulo || 'Inventario')} · ${escaparHtml(fechaDia(`${c.fecha} 12:00:00`))}</b><span class="m-chip ${clase}">${texto}</span></span>
-        <small>${c.contados} de ${c.productos} contados${c.contados ? ` · ${c.exactitud}% cuadró` : ''}${c.con_diferencia ? ` · faltan ${dinero(c.faltante)} · sobran ${dinero(c.sobrante)}` : ''}${c.por_autorizar ? ` · <b class="m-rojo">${c.por_autorizar} por autorizar</b>` : ''}</small>
-      </button></li>`;
-    }).join('') || '<li class="m-vacio">Todavía no hay inventarios. Se arman solos cuando una sucursal con lista abre <b>Contar</b>.</li>'}</ul>`;
-  } catch (error) {
-    caja.innerHTML = `<div class="m-no-encontrados">${escaparHtml(error.message)}</div>`;
-  }
-}
-
 function filaConteoJefe(r, conteo) {
   const propio = r.contado_por === M.usuario.id;
   const elegible = conteo.estado === 'por_autorizar' && r.decision === 'pendiente' && r.contado != null;
@@ -347,7 +328,6 @@ function pintarConteoJefe() {
     <div class="m-resumen"><span>Faltan <b>${dinero(c.faltante)}</b></span><span>Sobran <b>${dinero(c.sobrante)}</b></span></div>
     ${c.estado === 'abierto' ? '<div class="m-explicacion">Todavía lo están contando. Al terminarlo, la existencia queda en lo que se contó y lo ves en la Revisión semanal.</div>' : ''}
     ${elegibles.length ? '<div class="m-explicacion">Al <b>aprobar</b>, el inventario se ajusta por la diferencia (se respetan las ventas hechas después de contar). Al <b>rechazar</b> no se toca.</div>' : ''}
-    ${c.turno === 'completo' && c.estado === 'abierto' ? `<button class="m-boton secundario" data-lista-accion="cancelar-completo" data-conteo-id="${c.id}">Cancelar el inventario completo</button>` : ''}
     <div class="m-titulo-seccion">Con diferencia (${diferencias.length})</div>
     <ul class="m-lista">${diferencias.map((r) => filaConteoJefe(r, c)).join('') || '<li class="m-sin-datos">Ninguna: todo cuadró.</li>'}</ul>
     ${elegibles.length ? `<div class="m-botones-fila">
@@ -435,15 +415,18 @@ function pintarSemana() {
       }
       const c = col.conteo;
       const difs = h.productos.map((p) => ({ p, x: p.celdas[c.id] })).filter(({ x }) => x && (x.estado === 'faltan' || x.estado === 'sobran'));
-      const chip = c.piezas_faltan ? `<span class="m-chip vencida">Faltan ${cantidadTexto(c.piezas_faltan)}</span>`
-        : c.piezas_sobran ? `<span class="m-chip enviada">Sobran ${cantidadTexto(c.piezas_sobran)}</span>` : '<span class="m-chip vendida">Cuadró</span>';
-      tarjetas.push(`<li class="m-semana-turno">
+      const chip = c.estado === 'por_autorizar' ? '<span class="m-chip vencida">Falta ajustar</span>'
+        : c.estado === 'abierto' ? '<span class="m-chip enviada">Contando</span>'
+          : c.piezas_faltan ? `<span class="m-chip vencida">Faltan ${cantidadTexto(c.piezas_faltan)}</span>`
+            : c.piezas_sobran ? `<span class="m-chip enviada">Sobran ${cantidadTexto(c.piezas_sobran)}</span>` : '<span class="m-chip vendida">Cuadró</span>';
+      tarjetas.push(`<li class="m-semana-turno m-semana-abrir" data-conteo="${c.id}">
         <div class="m-dia-fila"><b>${titulo}</b>${chip}</div>
         <small>${escaparHtml(horaTexto(c.inicio))} · contó ${escaparHtml(c.contaron.join(', ') || '—')} · ${c.contados} de ${c.productos}</small>
         <small>Cobraron desde el conteo anterior: ${c.cobraron == null ? 'sin datos' : escaparHtml(c.cobraron.map((v) => `${v.usuario} (${v.ventas})`).join(', ') || 'nadie')}</small>
         ${difs.length ? `<ul class="m-semana-difs">${difs.map(({ p, x }) => `<li class="${x.estado === 'faltan' ? 'menos' : 'mas'}">
           <span>${escaparHtml(p.descripcion)}<small>sistema ${cantidadTexto(x.sistema)} · contó ${cantidadTexto(x.contado)}${x.motivo ? ` · ${escaparHtml(x.motivo)}` : ''}</small></span>
           <b>${conSigno(x.diferencia)}</b></li>`).join('')}</ul>` : ''}
+        <button class="m-linea-boton m-semana-ver" data-conteo="${c.id}">Ver producto por producto ›</button>
       </li>`);
     }
   }
@@ -555,7 +538,6 @@ function pintarListaInventario() {
       <button class="m-accion chica" data-lista-quitar="${p.producto_id}" aria-label="Quitar de la lista">Quitar</button>
     </li>`;
   }).join('');
-  const c = l.completo;
   caja.innerHTML = `
     <div class="m-chips">${l.sucursales.map((s) => `<button class="m-chip-boton ${s.id === l.sucursal_id ? 'activo' : ''}" data-lista-sucursal="${s.id}">${escaparHtml(s.nombre)}</button>`).join('')}</div>
     <div class="m-explicacion">Cada día la farmacia cuenta <b>dos veces</b> esta lista: en el turno de la mañana y en el de la tarde, sin ver lo que dice el sistema. Los cambios se ven desde el siguiente turno.</div>
@@ -576,15 +558,7 @@ function pintarListaInventario() {
 
     <div class="m-titulo-seccion">En la lista (${l.total})</div>
     <ul class="m-lista">${productos || '<li class="m-vacio">Todavía no hay productos. Agrégalos arriba o desde <b>Consultar</b> al escanear un producto.</li>'}</ul>
-    ${l.total ? '<button class="m-boton secundario" data-lista-accion="vaciar">Quitar todos</button>' : ''}
-
-    <div class="m-titulo-seccion">Inventario completo</div>
-    ${c ? `<div class="m-dia-tarjeta activa"><div class="m-dia-fila"><b>${escaparHtml(c.titulo)}</b><span class="m-chip enviada">${c.contados} de ${c.productos}</span></div>
-        <p>Está abierto: la farmacia lo cuenta en <b>Contar</b>. Queda abierto hasta que lo terminen.</p>
-        <button class="m-boton secundario" data-lista-accion="cancelar-completo" data-conteo-id="${c.id}">Cancelar el inventario completo</button></div>`
-    : `<div class="m-explicacion">Para contar <b>todos los productos</b> (o un departamento) una sola vez, por ejemplo para empezar o para revisar un pasillo. Se cuenta en <b>Contar</b> igual que la lista.</div>
-      <div class="m-fila-accion"><select id="lista-completo-depto" aria-label="Qué se cuenta"><option value="">Todos los productos</option>${opcionesDepto}</select>
-        <button class="m-boton principal" data-lista-accion="completo">Empezar</button></div>`}`;
+    ${l.total ? '<button class="m-boton secundario" data-lista-accion="vaciar">Quitar todos</button>' : ''}`;
   $('lista-buscar-form').addEventListener('submit', (e) => {
     e.preventDefault();
     buscarParaLista($('lista-buscar').value.trim());
@@ -653,25 +627,6 @@ async function accionLista(boton) {
       if (!seguro) return null;
       M.jefe.lista = await api('/api/conteos/lista/quitar', { method: 'POST', body: { sucursal_id: sucursal, todo: true } });
       return pintarListaInventario();
-    }
-    if (accion === 'completo') {
-      const depto = $('lista-completo-depto').value;
-      const seguro = await confirmarHoja({
-        titulo: 'Empezar inventario completo',
-        mensaje: `${escaparHtml(l.sucursal)} contará ${depto ? `<b>todo el departamento ${escaparHtml(depto)}</b>` : '<b>todos los productos que usan inventario</b>'} en <b>Contar</b>, a ciegas como la lista. Al terminarlo, la existencia queda en lo que se contó.`,
-        boton: 'Empezar',
-      });
-      if (!seguro) return null;
-      const c = await api('/api/conteos/completo', { method: 'POST', body: { sucursal_id: sucursal, departamento: depto } });
-      aviso(`Listo: ${c.productos} productos por contar`, 'exito');
-      return pantallaListaInventario({ recargar: true });
-    }
-    if (accion === 'cancelar-completo') {
-      const seguro = await confirmarHoja({ titulo: 'Cancelar el inventario completo', mensaje: 'Lo que ya se contó no ajusta el inventario. ¿Lo cancelas?', boton: 'Cancelarlo', peligro: true });
-      if (!seguro) return null;
-      await api(`/api/conteos/${Number(boton.dataset.conteoId)}/cancelar`, { method: 'POST', body: {} });
-      aviso('Inventario completo cancelado', 'exito');
-      return pantallaListaInventario({ recargar: true });
     }
   } catch (error) {
     aviso(error.message, 'error');
@@ -840,23 +795,433 @@ async function pantallaCreditos({ recargar = false } = {}) {
   }
 }
 
+// ---------- Recomendaciones: qué pedir y cómo se vende cada producto ----------
+// Las cuentas las hace la central (supabase/functions/movil/recomendaciones.mjs); aquí se filtran y se muestran.
+const REC_SECCIONES = [['pedir', 'Qué pedir'], ['vendidos', 'Lo más vendido'], ['tendencia', 'Sube y baja'], ['quieto', 'No se mueve'], ['temporada', 'Temporada']];
+const REC_DIAS = [['3', '3 días'], ['7', '1 semana'], ['15', '15 días'], ['30', '1 mes']];
+const REC_PERIODOS = [['1', 'La semana pasada'], ['4', 'Últimas 4 semanas'], ['13', 'Últimos 3 meses'], ['52', 'Último año']];
+const REC_ETIQUETAS = {
+  agotado: ['Agotado', 'cancelada'], se_acaba: ['Se acaba', 'cancelada'], sube: ['Va subiendo', 'vendida'], baja: ['Va bajando', 'vencida'],
+  pico: ['Hubo un pico: no pedir de más', 'vencida'], temporada: ['Viene su temporada', 'enviada'], minimo: ['Por su mínimo', ''],
+};
+const REC_PAGINA = 40;
+
+function estadoRec() {
+  if (!M.jefe.rec) M.jefe.rec = { seccion: 'pedir', sucursal: '', dias: '7', periodo: '4', q: '', depto: '', mostrar: REC_PAGINA, datos: null };
+  return M.jefe.rec;
+}
+const parametrosRec = (r, extra = {}) => new URLSearchParams({ sucursal_id: r.sucursal || 'todas', dias: r.dias, periodo: r.periodo, ...extra });
+const textoDiasRec = (dias) => (REC_DIAS.find(([v]) => v === String(dias)) || [null, `${dias} días`])[1];
+const etiquetaRec = (e) => {
+  const [texto, clase] = REC_ETIQUETAS[e] || [e, ''];
+  return `<span class="m-chip ${clase}">${texto}</span>`;
+};
+const sinAcentosRec = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function alcanzaTexto(p) {
+  if (!(p.hay > 0)) return 'no hay';
+  if (p.alcanza == null) return 'alcanza';
+  if (p.alcanza < 1) return 'alcanza para menos de un día';
+  if (p.alcanza > 90) return 'alcanza para más de 3 meses';
+  return `alcanza para ${p.alcanza} día${p.alcanza === 1 ? '' : 's'}`;
+}
+
+function filtrarRec(lista) {
+  const r = M.jefe.rec;
+  const palabras = sinAcentosRec(r.q).split(/\s+/).filter(Boolean);
+  return lista.filter((p) => (!r.depto || p.departamento === r.depto) && palabras.every((w) => sinAcentosRec(p.descripcion).includes(w)));
+}
+
+function listaRec(filas, vacio) {
+  const visibles = filas.slice(0, M.jefe.rec.mostrar);
+  return `<ul class="m-lista">${visibles.join('') || `<li class="m-vacio">${vacio}</li>`}</ul>
+    ${filas.length > visibles.length ? `<button class="m-boton secundario" data-rec-mas>Ver más (${filas.length - visibles.length})</button>` : ''}`;
+}
+
+async function pantallaRecomendaciones({ recargar = false, fresco = false } = {}) {
+  const r = estadoRec();
+  const caja = recargar ? $('mas-contenido') : pantallaMas('Recomendaciones', 'Qué pedir y cómo se vende cada producto', 'recomendaciones');
+  if (!recargar) {
+    caja.innerHTML = `
+      <div class="m-filtros m-rec-filtros">
+        <select id="rec-sucursal" aria-label="Farmacia"><option value="">Todas las farmacias</option>
+          ${M.sucursales.map((s) => `<option value="${s.id}">${escaparHtml(s.nombre)}</option>`).join('')}</select>
+        <select id="rec-dias" aria-label="Pedir para">${REC_DIAS.map(([v, t]) => `<option value="${v}">Pedir para ${t}</option>`).join('')}</select>
+      </div>
+      <div class="m-chips m-rec-secciones" role="tablist" aria-label="Qué ver">
+        ${REC_SECCIONES.map(([v, t]) => `<button class="m-chip-boton" role="tab" data-rec-seccion="${v}">${t}</button>`).join('')}
+      </div>
+      <div class="m-fila-accion m-rec-buscar">
+        <input type="search" id="rec-buscar" placeholder="Buscar producto" maxlength="60" aria-label="Buscar producto" autocomplete="off">
+        <select id="rec-depto" aria-label="Departamento"><option value="">Todos los departamentos</option></select>
+      </div>
+      <div id="rec-contenido" class="m-vista"><div class="m-cargando">Cargando…</div></div>`;
+    $('rec-sucursal').value = r.sucursal;
+    $('rec-dias').value = r.dias;
+    $('rec-buscar').value = r.q;
+    $('rec-sucursal').addEventListener('change', () => {
+      r.sucursal = $('rec-sucursal').value;
+      pantallaRecomendaciones({ recargar: true });
+    });
+    $('rec-dias').addEventListener('change', () => {
+      r.dias = $('rec-dias').value;
+      pantallaRecomendaciones({ recargar: true });
+    });
+    let espera = null;
+    $('rec-buscar').addEventListener('input', () => {
+      clearTimeout(espera);
+      espera = setTimeout(() => {
+        r.q = $('rec-buscar').value;
+        r.mostrar = REC_PAGINA;
+        pintarRecomendaciones();
+      }, 200);
+    });
+    $('rec-depto').addEventListener('change', () => {
+      r.depto = $('rec-depto').value;
+      r.mostrar = REC_PAGINA;
+      pintarRecomendaciones();
+    });
+    pintarSeccionesRec();
+  }
+  const contenido = $('rec-contenido');
+  // Al cambiar un filtro se queda lo de antes (más tenue) mientras llega lo nuevo
+  if (recargar && r.datos) contenido.classList.add('m-recargando');
+  try {
+    r.datos = await api(`/api/recomendaciones?${parametrosRec(r, fresco ? { fresco: '1' } : {})}`);
+    r.mostrar = REC_PAGINA;
+  } catch (error) {
+    if (M.jefe.pantalla !== 'recomendaciones' || !$('rec-contenido')) return;
+    contenido.classList.remove('m-recargando');
+    contenido.innerHTML = `<div class="m-no-encontrados">${escaparHtml(error.message)}</div>`;
+    return;
+  }
+  if (M.jefe.pantalla !== 'recomendaciones' || !$('rec-contenido')) return;
+  contenido.classList.remove('m-recargando');
+  pintarRecomendaciones();
+}
+
+function pintarSeccionesRec() {
+  const r = M.jefe.rec;
+  document.querySelectorAll('[data-rec-seccion]').forEach((b) => {
+    const activa = b.dataset.recSeccion === r.seccion;
+    b.classList.toggle('activo', activa);
+    b.setAttribute('aria-selected', activa ? 'true' : 'false');
+  });
+}
+
+function pintarRecomendaciones() {
+  const r = M.jefe.rec;
+  const d = r.datos;
+  const contenido = $('rec-contenido');
+  if (!d || !contenido) return;
+  pintarSeccionesRec();
+  const depto = $('rec-depto');
+  if (depto) {
+    depto.innerHTML = `<option value="">Todos los departamentos</option>${d.departamentos.map((x) => `<option value="${escaparHtml(x)}">${escaparHtml(x)}</option>`).join('')}`;
+    depto.value = d.departamentos.includes(r.depto) ? r.depto : '';
+    r.depto = depto.value;
+  }
+  const secciones = { pedir: seccionPedirRec, vendidos: seccionVendidosRec, tendencia: seccionTendenciaRec, quieto: seccionQuietoRec, temporada: seccionTemporadaRec };
+  contenido.innerHTML = (secciones[r.seccion] || seccionPedirRec)(d);
+}
+
+// Los que se piden solo para completar su mínimo (para verlos aparte)
+function porMinimoRec(lista) {
+  const deMinimo = lista.filter((p) => p.etiquetas.includes('minimo'));
+  if (!deMinimo.length) return '';
+  return ` De esos, <b>${deMinimo.length}</b> son solo para completar su mínimo (${dinero(deMinimo.reduce((t, p) => t + p.importe, 0))}).`;
+}
+
+function seccionPedirRec(d) {
+  const lista = filtrarRec(d.pedir.productos);
+  const costo = lista.reduce((t, p) => t + p.importe, 0);
+  const filas = lista.map((p) => `<li><button class="m-cotizacion m-rec-fila" data-rec-producto="${p.id}">
+      <span class="m-cotizacion-fila"><b>${escaparHtml(p.descripcion)}</b><span class="m-rec-numero">Pedir <b>${cantidadTexto(p.pedir)}</b></span></span>
+      <small>Hay ${cantidadTexto(p.hay)} · se venden ${cantidadTexto(p.por_semana)} por semana · ${alcanzaTexto(p)}${p.importe ? ` · ${dinero(p.importe)}` : ''}</small>
+      ${p.etiquetas.length ? `<span class="m-chips">${p.etiquetas.map(etiquetaRec).join('')}</span>` : ''}
+      ${p.otra ? `<small class="m-rec-otra">${escaparHtml(p.otra.sucursal)} tiene ${cantidadTexto(p.otra.sobra)} de sobra: mejor pídele un apoyo</small>` : ''}
+    </button></li>`);
+  return `
+    <div class="m-datos">
+      <div class="m-dato grande"><small>Productos por pedir</small><b>${lista.length}</b></div>
+      <div class="m-dato grande"><small>Costo aproximado</small><b>${dinero(costo)}</b></div>
+    </div>
+    <div class="m-explicacion">Lo que se espera vender en <b>${textoDiasRec(d.dias)}</b> en ${escaparHtml(d.sucursal)}, con un poco de colchón, menos lo que ya hay. Una semana rara no cuenta.${porMinimoRec(lista)} Toca un producto para ver por qué.</div>
+    ${listaRec(filas, 'Nada que pedir: con lo que hay alcanza.')}
+    ${lista.length ? '<button class="m-boton secundario" data-rec-excel>Descargar para Excel</button>' : ''}`;
+}
+
+function seccionVendidosRec(d) {
+  const lista = filtrarRec(d.mas_vendidos);
+  const cambio = (p) => {
+    if (p.antes === 0) return 'Antes no se vendía';
+    if (p.cambio == null) return '';
+    return `${p.cambio >= 0 ? '+' : '−'}${Math.abs(p.cambio)}% contra el periodo anterior (${cantidadTexto(p.antes)})`;
+  };
+  const filas = lista.map((p, i) => `<li><button class="m-cotizacion m-rec-fila" data-rec-producto="${p.id}">
+      <span class="m-cotizacion-fila"><b>${i + 1}. ${escaparHtml(p.descripcion)}</b><span class="m-rec-numero"><b>${cantidadTexto(p.piezas)}</b> pzas</span></span>
+      <small>${[cambio(p), p.venta_aprox ? `venta aprox. ${dinero(p.venta_aprox)}` : ''].filter(Boolean).join(' · ')}</small>
+    </button></li>`);
+  return `<div class="m-filtros"><select id="rec-periodo" aria-label="Periodo">${REC_PERIODOS.map(([v, t]) => `<option value="${v}" ${v === String(d.periodo) ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="m-explicacion">Por piezas vendidas en ${escaparHtml(d.sucursal)}${d.periodo < 52 ? ', y cuánto cambió contra el periodo anterior del mismo largo' : ''}. La venta es aproximada, con el precio de hoy.</div>
+    ${listaRec(filas, 'No hubo ventas en ese periodo.')}`;
+}
+
+function seccionTendenciaRec(d) {
+  const fila = (p) => `<li><button class="m-cotizacion m-rec-fila" data-rec-producto="${p.id}">
+      <span class="m-cotizacion-fila"><b>${escaparHtml(p.descripcion)}</b><span class="m-rec-numero ${p.reciente >= p.previo ? 'm-verde' : 'm-rojo'}">${p.cambio == null ? '' : `${p.cambio >= 0 ? '+' : '−'}${Math.abs(p.cambio)}%`}</span></span>
+      <small>Últimas 4 semanas: ${cantidadTexto(p.reciente)} por semana · antes: ${cantidadTexto(p.previo)} · hay ${cantidadTexto(p.hay)}</small>
+    </button></li>`;
+  const sube = filtrarRec(d.sube);
+  const baja = filtrarRec(d.baja);
+  return `<div class="m-explicacion">Lo que se vendió las últimas 4 semanas contra las 8 de antes, en ${escaparHtml(d.sucursal)}. Solo lo que cambió de verdad, no una semana suelta.</div>
+    <div class="m-titulo-seccion">Va subiendo (${sube.length})</div>
+    <ul class="m-lista">${sube.slice(0, 60).map(fila).join('') || '<li class="m-vacio">Nada va subiendo.</li>'}</ul>
+    <div class="m-titulo-seccion">Va bajando (${baja.length})</div>
+    <ul class="m-lista">${baja.slice(0, 60).map(fila).join('') || '<li class="m-vacio">Nada va bajando.</li>'}</ul>`;
+}
+
+function seccionQuietoRec(d) {
+  const r = M.jefe.rec;
+  const lista = filtrarRec(d.sin_movimiento.productos);
+  const sinFiltro = !r.q && !r.depto;
+  const total = sinFiltro ? d.sin_movimiento.total : lista.length;
+  const valor = sinFiltro ? d.sin_movimiento.valor : lista.reduce((t, p) => t + p.valor, 0);
+  const filas = lista.map((p) => `<li><button class="m-cotizacion m-rec-fila" data-rec-producto="${p.id}">
+      <span class="m-cotizacion-fila"><b>${escaparHtml(p.descripcion)}</b><span class="m-rec-numero">${dinero(p.valor)}</span></span>
+      <small>Hay ${cantidadTexto(p.hay)}${d.sucursal_id ? '' : ` en ${escaparHtml(p.sucursal)}`} · ${p.ultima_venta == null ? 'sin ventas en más de un año' : `última venta hace ${p.ultima_venta} semanas`}</small>
+      ${p.se_vende_en.length ? `<small class="m-rec-otra">En ${p.se_vende_en.map((o) => `${escaparHtml(o.sucursal)} se venden ${cantidadTexto(o.por_semana)} por semana`).join('; en ')}: mejor mándalo de apoyo</small>` : ''}
+    </button></li>`);
+  return `<div class="m-datos">
+      <div class="m-dato grande"><small>Productos parados</small><b>${total}</b></div>
+      <div class="m-dato grande"><small>Dinero parado (a costo)</small><b>${dinero(valor)}</b></div>
+    </div>
+    <div class="m-explicacion">Tienen piezas pero no se han vendido en más de 2 meses. No conviene pedirlos; si en otra farmacia sí se venden, mejor mándaselos.</div>
+    ${listaRec(filas, 'Todo lo que hay se ha vendido en los últimos 2 meses.')}`;
+}
+
+function seccionTemporadaRec(d) {
+  const filas = filtrarRec(d.temporada).map((p) => `<li><button class="m-cotizacion m-rec-fila" data-rec-producto="${p.id}">
+      <span class="m-cotizacion-fila"><b>${escaparHtml(p.descripcion)}</b><span class="m-rec-numero">${p.pedir ? `Pedir <b>${cantidadTexto(p.pedir)}</b>` : 'Alcanza'}</span></span>
+      <small>El año pasado en estas fechas: ${cantidadTexto(p.anio_pasado)} por semana (antes ${cantidadTexto(p.antes)}) · ahora ${cantidadTexto(p.normal)} · hay ${cantidadTexto(p.hay)}</small>
+    </button></li>`);
+  return `<div class="m-explicacion">Lo que el año pasado se vendió bastante más en esta semana y las 3 que siguen. Para pedirlo antes de que se acabe.</div>
+    ${listaRec(filas, 'Nada de temporada en estas semanas.')}`;
+}
+
+async function verRecomendacion(id) {
+  let d;
+  try {
+    d = await api(`/api/recomendaciones/producto/${id}?${parametrosRec(M.jefe.rec)}`);
+  } catch (error) {
+    aviso(error.message, 'error');
+    return;
+  }
+  const m = d.metricas;
+  const hoja = abrirHoja(`
+    <h3>${escaparHtml(d.producto.descripcion)}</h3>
+    <p>${escaparHtml(d.sucursal)}${d.producto.departamento ? ` · ${escaparHtml(d.producto.departamento)}` : ''} · para ${textoDiasRec(d.dias)}</p>
+    <div class="m-rec-resumen">
+      <div class="m-dato"><small>Pedir</small><b>${m.pedir ? cantidadTexto(m.pedir) : 'Nada'}</b></div>
+      <div class="m-dato"><small>Hay</small><b>${cantidadTexto(m.hay)}</b></div>
+      <div class="m-dato"><small>Por semana</small><b>${cantidadTexto(m.por_semana)}</b></div>
+    </div>
+    ${m.etiquetas.length ? `<div class="m-chips">${m.etiquetas.map(etiquetaRec).join('')}</div>` : ''}
+    <div class="m-explicacion">${escaparHtml(d.explicacion)}</div>
+    ${GraficaSemanas.html(d.semanas)}
+    <div class="m-titulo-seccion">En cada farmacia</div>
+    ${listaHoja(d.farmacias.map((f) => `<li><span>${escaparHtml(f.sucursal)}</span><b>${f.pedir ? `Pedir ${cantidadTexto(f.pedir)}` : 'Alcanza'}</b>
+      <small>Hay ${cantidadTexto(f.hay)} · se venden ${cantidadTexto(f.por_semana)} por semana${f.hay > 0 && f.alcanza != null ? ` · ${alcanzaTexto(f)}` : ''}${f.por_minimo ? ` · su mínimo es ${cantidadTexto(f.minimo)}` : ''}</small></li>`))}
+    <button class="m-boton secundario" data-r="no">Cerrar</button>`);
+  GraficaSemanas.activar(hoja);
+  hoja.querySelector('[data-r="no"]').addEventListener('click', () => cerrarHoja());
+}
+
+// La lista de qué pedir, para abrirla en Excel y pasársela al proveedor
+function descargarPedidoRec() {
+  const d = M.jefe.rec.datos;
+  const lista = filtrarRec(d.pedir.productos);
+  const celda = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lineas = [
+    [`Qué pedir · ${d.sucursal}`, `para ${textoDiasRec(d.dias)}`, `al ${d.hoy}`],
+    [],
+    ['Producto', 'Departamento', 'Hay', 'Se vende por semana', 'Alcanza (días)', 'Pedir', 'Costo', 'Importe', 'Notas'],
+    ...lista.map((p) => [p.descripcion, p.departamento, p.hay, p.por_semana, p.alcanza ?? '', p.pedir, p.costo, p.importe,
+      [...p.etiquetas.map((e) => (REC_ETIQUETAS[e] || [e])[0]), p.otra ? `${p.otra.sucursal} tiene ${p.otra.sobra} de sobra` : ''].filter(Boolean).join('; ')]),
+  ];
+  const texto = `\ufeff${lineas.map((l) => l.map(celda).join(',')).join('\r\n')}`;
+  const enlace = document.createElement('a');
+  enlace.href = URL.createObjectURL(new Blob([texto], { type: 'text/csv;charset=utf-8' }));
+  enlace.download = `que-pedir-${d.hoy}.csv`;
+  document.body.append(enlace);
+  enlace.click();
+  enlace.remove();
+  setTimeout(() => URL.revokeObjectURL(enlace.href), 4000);
+}
+
+$('mas-contenido').addEventListener('change', (e) => {
+  if (e.target.id !== 'rec-periodo') return;
+  estadoRec().periodo = e.target.value;
+  pantallaRecomendaciones({ recargar: true });
+});
+
+// ---------- Gastos de todas las farmacias: la estadística y lo que queda de cada mes ----------
+// Las cuentas las hace la central (supabase/functions/movil/gastos.mjs); aquí se muestran.
+const GAS_PERIODOS = [['semana', 'Últimos 7 días'], ['mes', 'Este mes'], ['mes_pasado', 'El mes pasado'], ['anio', 'Este año']];
+const gasMes = (mes) => {
+  const texto = new Date(`${mes.slice(0, 7)}-15T12:00:00`).toLocaleDateString('es-MX', { month: 'long', year: 'numeric' });
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+};
+const gasFecha = (texto) => {
+  const fecha = new Date(texto);
+  return Number.isNaN(fecha.getTime()) ? String(texto || '') : fecha.toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
+};
+
+async function pantallaGastos({ recargar = false } = {}) {
+  const estado = M.jefe.gas || (M.jefe.gas = { sucursal: '', periodo: 'mes', datos: null });
+  const caja = recargar ? $('mas-contenido') : pantallaMas('Gastos', 'Lo que gasta cada farmacia y lo que queda', 'gastos');
+  if (!recargar) {
+    caja.innerHTML = `
+      <div class="m-filtros m-rec-filtros">
+        <select id="gas-sucursal" aria-label="Farmacia"><option value="">Todas las farmacias</option>
+          ${M.sucursales.map((s) => `<option value="${s.id}">${escaparHtml(s.nombre)}</option>`).join('')}</select>
+        <select id="gas-periodo" aria-label="Periodo">${GAS_PERIODOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
+      </div>
+      <button class="m-boton principal con-icono" id="gas-agregar"><svg class="icono"><use href="#i-mas"/></svg>Agregar gasto</button>
+      <div id="gas-contenido" class="m-vista"><div class="m-cargando">Cargando…</div></div>`;
+    $('gas-sucursal').value = estado.sucursal;
+    $('gas-periodo').value = estado.periodo;
+    $('gas-sucursal').addEventListener('change', () => {
+      estado.sucursal = $('gas-sucursal').value;
+      pantallaGastos({ recargar: true });
+    });
+    $('gas-periodo').addEventListener('change', () => {
+      estado.periodo = $('gas-periodo').value;
+      pantallaGastos({ recargar: true });
+    });
+    $('gas-agregar').addEventListener('click', agregarGastoJefe);
+  }
+  const contenido = $('gas-contenido');
+  if (recargar && estado.datos) contenido.classList.add('m-recargando');
+  try {
+    estado.datos = await api(`/api/gastos-central/resumen?${new URLSearchParams({ sucursal_id: estado.sucursal || 'todas', periodo: estado.periodo })}`);
+  } catch (error) {
+    if (M.jefe.pantalla !== 'gastos' || !$('gas-contenido')) return;
+    contenido.classList.remove('m-recargando');
+    contenido.innerHTML = `<div class="m-no-encontrados">${escaparHtml(error.message)}</div>`;
+    return;
+  }
+  if (M.jefe.pantalla !== 'gastos' || !$('gas-contenido')) return;
+  contenido.classList.remove('m-recargando');
+  pintarGastosJefe();
+}
+
+function pintarGastosJefe() {
+  const d = M.jefe.gas.datos;
+  const contenido = $('gas-contenido');
+  const dato = (titulo, valor, clase = '') => `<div class="m-dato ${clase}"><small>${titulo}</small><b>${valor}</b></div>`;
+  const cambio = d.cambio == null ? '—' : `${d.cambio > 0 ? '+' : d.cambio < 0 ? '−' : ''}${Math.abs(d.cambio)}%`;
+  const ultimos = [...d.resultado].reverse().slice(0, 6);
+  contenido.innerHTML = `
+    <div class="m-datos">
+      ${dato(`Gastos · ${escaparHtml(d.periodo.texto.toLowerCase())}`, dinero(d.total), 'grande')}
+      ${dato('Contra el periodo anterior', cambio, d.cambio > 0 ? 'alerta' : '')}
+      ${dato('Por día', dinero(d.por_dia))}
+      ${dato('Gastos anotados', d.num)}
+    </div>
+    <div class="m-titulo-seccion">Lo que queda cada mes</div>
+    ${GraficaSemanas.htmlMeses(d.resultado)}
+    ${listaHoja(ultimos.map((m) => `<li><span>${escaparHtml(gasMes(m.mes))}</span><b class="${m.queda < 0 ? 'm-rojo' : ''}">${dinero(m.queda)}</b>
+      <small>Vendido ${dinero(m.ventas)} · utilidad ${dinero(m.utilidad)} · gastos ${dinero(m.gastos)}</small></li>`))}
+    <div class="m-explicacion">Utilidad = lo vendido menos lo que costó. Queda = la utilidad menos los gastos. Las ventas cuentan desde que se usa el sistema.</div>
+    <div class="m-titulo-seccion">En qué se gasta más</div>
+    ${listaHoja(d.lo_mas.map((x) => `<li><span>${escaparHtml(x.descripcion)}</span><b>${dinero(x.total)}</b>
+      <small>${x.veces} ${x.veces === 1 ? 'vez' : 'veces'} · ${d.total ? Math.round((x.total / d.total) * 100) : 0}% del total</small></li>`), 'Sin gastos en estos días')}
+    ${d.sucursal_id ? '' : `<div class="m-titulo-seccion">Por farmacia</div>
+      ${listaHoja(d.por_sucursal.map((s) => `<li><span>${escaparHtml(s.sucursal)}</span><b>${dinero(s.total)}</b><small>${s.num} gasto(s)</small></li>`), 'Sin gastos en estos días')}`}
+    <div class="m-titulo-seccion">Los gastos (${d.gastos.length})</div>
+    <ul class="m-lista">${d.gastos.map((g) => `<li><div class="m-cotizacion m-gasto ${g.cancelado ? 'cancelado' : ''}">
+        <span class="m-cotizacion-fila"><b>${escaparHtml(g.descripcion)}</b><span class="m-rec-numero"><b>${dinero(g.monto)}</b></span></span>
+        <small>${escaparHtml(gasFecha(g.fecha))} · ${escaparHtml(g.sucursal)} · ${g.forma_pago === 'caja' ? 'de la caja' : 'aparte'} · ${escaparHtml(g.usuario)}${g.lo_agrego_el_jefe ? ' (jefe)' : ''}${g.cancelado ? ` · <b class="m-rojo">cancelado</b>${g.motivo_cancelacion ? `: ${escaparHtml(g.motivo_cancelacion)}` : ''}` : ''}</small>
+        ${g.se_puede_cancelar ? `<button class="m-chip-boton peligro" data-gas-cancelar="${g.id}">Cancelar</button>` : ''}
+      </div></li>`).join('') || '<li class="m-vacio">No hay gastos en estos días.</li>'}</ul>`;
+  GraficaSemanas.activar(contenido);
+}
+
+function agregarGastoJefe() {
+  const d = M.jefe.gas && M.jefe.gas.datos;
+  const hoy = (d && d.hoy) || diaLocal(0);
+  const elegida = M.jefe.gas ? M.jefe.gas.sucursal : '';
+  const hoja = abrirHoja(`
+    <h3>Agregar un gasto</h3>
+    <label>Farmacia
+      <select id="gas-nueva-sucursal">${M.sucursales.map((s) => `<option value="${s.id}" ${String(s.id) === elegida ? 'selected' : ''}>${escaparHtml(s.nombre)}</option>`).join('')}</select>
+    </label>
+    <label>¿En qué se gastó? <input type="text" id="gas-nueva-descripcion" list="gas-nueva-sugerencias" maxlength="150" placeholder="Por ejemplo: Renta, Luz, Contador…"></label>
+    <datalist id="gas-nueva-sugerencias">${((d && d.descripciones) || []).map((x) => `<option value="${escaparHtml(x)}"></option>`).join('')}</datalist>
+    <label>Monto <input type="number" id="gas-nueva-monto" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+    <label>Fecha <input type="date" id="gas-nueva-fecha" value="${hoy}" max="${hoy}"></label>
+    <p>No sale de ninguna caja. Queda como gasto de esa farmacia.</p>
+    <div class="m-botones-fila">
+      <button class="m-boton secundario" data-r="no">Cancelar</button>
+      <button class="m-boton principal" data-r="si">Guardar gasto</button>
+    </div>`);
+  hoja.querySelector('[data-r="no"]').addEventListener('click', () => cerrarHoja());
+  hoja.querySelector('[data-r="si"]').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      await api('/api/gastos-central', {
+        method: 'POST',
+        body: {
+          sucursal_id: Number(hoja.querySelector('#gas-nueva-sucursal').value), descripcion: hoja.querySelector('#gas-nueva-descripcion').value,
+          monto: hoja.querySelector('#gas-nueva-monto').value, fecha: hoja.querySelector('#gas-nueva-fecha').value,
+        },
+      });
+      cerrarHoja();
+      aviso('Gasto guardado', 'exito');
+      pantallaGastos({ recargar: true });
+    } catch (error) {
+      e.target.disabled = false;
+      aviso(error.message, 'error');
+    }
+  });
+}
+
+async function cancelarGastoJefe(id) {
+  const g = M.jefe.gas.datos.gastos.find((x) => x.id === id);
+  if (!g) return;
+  const confirmado = await confirmarHoja({
+    titulo: 'Cancelar gasto', mensaje: `<b>${dinero(g.monto)}</b> · ${escaparHtml(g.descripcion)} (${escaparHtml(g.sucursal)})`, boton: 'Cancelar el gasto', peligro: true,
+  });
+  if (!confirmado) return;
+  try {
+    await api(`/api/gastos-central/${id}/cancelar`, { method: 'POST', body: {} });
+    aviso('Gasto cancelado', 'exito');
+    pantallaGastos({ recargar: true });
+  } catch (error) {
+    aviso(error.message, 'error');
+  }
+}
+
 $('mas-menu').addEventListener('click', (e) => {
   const opcion = e.target.closest('[data-mas]')?.dataset.mas;
   if (opcion === 'ventas') pantallaVentas();
+  if (opcion === 'recomendaciones') pantallaRecomendaciones();
+  if (opcion === 'gastos') pantallaGastos();
   if (opcion === 'cortes') pantallaCortes();
   if (opcion === 'creditos') pantallaCreditos();
   if (opcion === 'inventario') pantallaInventario();
-  if (opcion === 'conteos') pantallaConteos();
   if (opcion === 'semana') pantallaSemana();
   if (opcion === 'cambios') pantallaCambios();
   if (opcion === 'lista') pantallaListaInventario();
   if (opcion === 'recibir' || opcion === 'contar') mostrarVista(opcion);
 });
 $('mas-volver').addEventListener('click', () => {
-  // Del detalle de un conteo se regresa a la lista; de lo demás, al menú
+  // Del detalle de un conteo se regresa a la revisión semanal de esa farmacia; de lo demás, al menú
   if (M.jefe.pantalla === 'conteo') {
+    const c = M.jefe.conteo;
     M.jefe.conteo = null;
-    pantallaConteos();
+    pantallaSemana(c ? { sucursalId: c.sucursal_id, desde: c.fecha } : {});
     return;
   }
   mostrarMenuMas();
@@ -864,6 +1229,21 @@ $('mas-volver').addEventListener('click', () => {
 $('mas-contenido').addEventListener('click', (e) => {
   const corte = e.target.closest('[data-corte]');
   if (corte) return verCorteJefe(Number(corte.dataset.corte));
+  const recSeccion = e.target.closest('[data-rec-seccion]');
+  if (recSeccion) {
+    estadoRec().seccion = recSeccion.dataset.recSeccion;
+    M.jefe.rec.mostrar = REC_PAGINA;
+    return pintarRecomendaciones();
+  }
+  const recProducto = e.target.closest('[data-rec-producto]');
+  if (recProducto) return verRecomendacion(Number(recProducto.dataset.recProducto));
+  if (e.target.closest('[data-rec-mas]')) {
+    M.jefe.rec.mostrar += REC_PAGINA;
+    return pintarRecomendaciones();
+  }
+  if (e.target.closest('[data-rec-excel]')) return descargarPedidoRec();
+  const gasCancelar = e.target.closest('[data-gas-cancelar]');
+  if (gasCancelar) return cancelarGastoJefe(Number(gasCancelar.dataset.gasCancelar));
   const conteo = e.target.closest('[data-conteo]');
   if (conteo) return abrirConteoJefe(Number(conteo.dataset.conteo));
   const lista = e.target.closest('[data-lista]');

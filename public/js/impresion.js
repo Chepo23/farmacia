@@ -76,12 +76,19 @@ const Impresion = (() => {
   }
 
   // ---------- Piezas comunes ----------
+  // "6531234567" → "653 123 4567"
+  function telefonoTexto(telefono) {
+    const digitos = String(telefono || '').replace(/[^0-9]/g, '');
+    return digitos.length === 10 ? `${digitos.slice(0, 3)} ${digitos.slice(3, 6)} ${digitos.slice(6)}` : String(telefono || '');
+  }
+
   function datosSucursal(datos = {}) {
     const propia = (App.sucursales || []).find((s) => s.id === (datos.sucursal_id ?? App.usuario?.sucursal_id)) || {};
     return {
       sucursal: datos.sucursal || propia.nombre || App.usuario?.sucursal || '',
       direccion: datos.direccion ?? propia.direccion ?? '',
       telefono: datos.telefono ?? propia.telefono ?? '',
+      rfc: datos.rfc ?? propia.rfc ?? '',
     };
   }
 
@@ -93,15 +100,17 @@ const Impresion = (() => {
       ${c.ticket_encabezado ? `<div class="t-lema">${escaparHtml(c.ticket_encabezado)}</div>` : ''}
       ${s.sucursal ? `<div class="t-sucursal">${escaparHtml(s.sucursal)}</div>` : ''}
       ${s.direccion ? `<div class="t-dato">${escaparHtml(s.direccion)}</div>` : ''}
-      ${s.telefono ? `<div class="t-dato">Tel. ${escaparHtml(s.telefono)}</div>` : ''}
-      ${c.negocio_rfc ? `<div class="t-dato">RFC: ${escaparHtml(c.negocio_rfc)}</div>` : ''}`;
+      ${s.telefono ? `<div class="t-dato">Tel. ${escaparHtml(telefonoTexto(s.telefono))}</div>` : ''}
+      ${s.rfc || c.negocio_rfc ? `<div class="t-dato">RFC: ${escaparHtml(s.rfc || c.negocio_rfc)}</div>` : ''}`;
   }
 
-  function pieTicket({ conMensaje = true } = {}) {
+  // aviso: en el ticket de venta, el aviso de Configuración (por ejemplo, cuándo se factura) en lugar de
+  // la fecha de impresión; si está vacío, la fecha
+  function pieTicket({ conMensaje = true, aviso = false } = {}) {
     const c = config();
     return `${conMensaje && c.ticket_mensaje ? `<div class="t-mensaje">${escaparHtml(c.ticket_mensaje)}</div>` : ''}
       ${c.ticket_pie ? `<div class="t-pie">${escaparHtml(c.ticket_pie)}</div>` : ''}
-      <div class="t-pie">Impreso el ${escaparHtml(fechaHora())}</div>`;
+      ${aviso && c.ticket_aviso ? `<div class="t-pie t-aviso">${escaparHtml(c.ticket_aviso)}</div>` : `<div class="t-pie">Impreso el ${escaparHtml(fechaHora())}</div>`}`;
   }
 
   // Lo que se vuelve a imprimir dice COPIA, para que no pase por otro ticket
@@ -118,8 +127,8 @@ const Impresion = (() => {
         <div>
           <div class="doc-negocio">${escaparHtml(c.negocio_nombre)}</div>
           ${c.ticket_encabezado ? `<div class="doc-lema">${escaparHtml(c.ticket_encabezado)}</div>` : ''}
-          <div class="doc-sucursal">${escaparHtml([s.sucursal, s.direccion, s.telefono ? `Tel. ${s.telefono}` : ''].filter(Boolean).join(' · '))}</div>
-          ${c.negocio_rfc ? `<div class="doc-sucursal">RFC: ${escaparHtml(c.negocio_rfc)}</div>` : ''}
+          <div class="doc-sucursal">${escaparHtml([s.sucursal, s.direccion, s.telefono ? `Tel. ${telefonoTexto(s.telefono)}` : ''].filter(Boolean).join(' · '))}</div>
+          ${s.rfc || c.negocio_rfc ? `<div class="doc-sucursal">RFC: ${escaparHtml(s.rfc || c.negocio_rfc)}</div>` : ''}
         </div>
       </div>
       <div class="doc-titulo"><h1>${titulo}</h1>${subtitulo}</div>
@@ -293,7 +302,7 @@ const Impresion = (() => {
       ${v.cancelada ? `<div class="t-nota">Cancelada el ${escaparHtml(fechaHora(v.cancelada_fecha))}${v.cancelada_por_nombre ? ` por ${escaparHtml(v.cancelada_por_nombre)}` : ''}: ${escaparHtml(v.motivo_cancelacion || '')}</div>` : ''}
       ${v.forma_pago === 'credito' && !v.cancelada ? '<div class="t-firma">Firma del cliente (acepto el cargo a mi cuenta)</div>' : ''}
       <hr class="t-sep">
-      ${pieTicket({ conMensaje: !v.cancelada })}`;
+      ${pieTicket({ conMensaje: !v.cancelada, aviso: true })}`;
   }
 
   // Comprobante de lo que devolvió un cliente (se guarda como una venta en negativo)
@@ -511,6 +520,7 @@ const Impresion = (() => {
   return {
     ticket,
     documento,
+    cabeceraDocumento,
     numeroALetras,
     partesFecha,
     fechaHora,

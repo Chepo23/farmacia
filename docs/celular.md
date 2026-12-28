@@ -23,7 +23,7 @@ cualquier aplicación, sin barra del navegador. Sirve para:
 
 | Cuenta | Pestañas en el celular |
 |---|---|
-| Jefe | **Inicio** (con lo vendido hoy en cada farmacia), **Consultar**, **Movimientos**, **Cotizar** y **Más** (ventas y utilidad, cortes de caja, créditos, inventario de las sucursales, inventarios, registro de cambios, lista del inventario, recibir y contar). Ver [jefe.md](jefe.md) |
+| Jefe | **Inicio** (con lo vendido hoy en cada farmacia), **Consultar**, **Movimientos** (en celulares angostos dice *Movs.*), **Cotizar** y **Más** (ventas y utilidad, **recomendaciones de qué pedir**, **gastos** de cada farmacia, cortes de caja, créditos, inventario de las sucursales, revisión semanal, registro de cambios, lista del inventario, recibir y contar). Ver [jefe.md](jefe.md) |
 | Administrador de la central | **Consultar** (con últimos movimientos, historial y cambiar precio), **Cotizar** y **Movimientos** de la central |
 | Administrador de una sucursal | **Consultar**, **Recibir**, **Contar**, **Apoyos** y **Movimientos** de su sucursal |
 | Cajeros | **Consultar**, **Recibir**, **Contar** y **Apoyos** (todo lo del inventario de su sucursal) |
@@ -176,9 +176,9 @@ Si un usuario se da de baja, sus celulares dejan de entrar.
 
 ### Inventario (pestaña Contar)
 
-1. Arriba sale el inventario del turno (**de la mañana** o **de la tarde**): la lista de productos que
-   el jefe arma para tu farmacia, ordenada por departamento. Si el jefe empezó un **inventario
-   completo**, también sale aquí. Toca **Empezar** (o **Seguir contando**).
+1. Arriba sale el inventario del turno (**de la mañana** o **de la tarde**, según la hora que puso el
+   jefe): la lista de productos que el jefe arma para tu farmacia, ordenada por departamento. Toca
+   **Empezar** (o **Seguir contando**).
 2. Escanea cada producto (o toca **Contar**) y escribe **cuántas piezas hay**, contando estante y bodega.
    No se ve lo que dice el sistema.
 3. Si no cuadra, la app pide contarlo **otra vez**; si sigue sin cuadrar, pide el **motivo**.

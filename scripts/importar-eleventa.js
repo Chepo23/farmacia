@@ -155,7 +155,7 @@ function leerDepartamentos(texto) {
 
 // "HIGIENE Y BELLEZA", "higiene  y belleza" y "Higiene y  belleza}" son el mismo departamento escrito distinto
 const claveDepartamento = (nombre) => {
-  const clave = String(nombre || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const clave = String(nombre || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   return clave || String(nombre || '').trim(); // "+" o "." se quedan como son
 };
 
@@ -496,4 +496,5 @@ if (require.main === module) {
 module.exports = {
   leerExportacion, seleccionar, desdePorDefecto, paraCentral, cargarEnCentral, existenciaDespues,
   leerDepartamentos, unificarDepartamentos, aplicarDepartamentos, sincronizarDepartamentos, cargarExistencias,
+  exportarEleventa, renglones, numero, claveDepartamento, todas, lotes,
 };

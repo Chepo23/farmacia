@@ -15,7 +15,7 @@ Windows.
 
 ## 1. Instalar
 
-1. Busca el instalador **`Farmacia-Instalador-1.0.14.exe`** en la carpeta `dist-escritorio` del sistema.
+1. Busca el instalador **`Farmacia-Instalador-1.0.18.exe`** en la carpeta `dist-escritorio` del sistema.
    Como está en OneDrive, en otra computadora puedes descargarlo desde OneDrive, o pasarlo con una USB.
 2. Ábrelo. La primera vez Windows puede mostrar **"Windows protegió su PC"** (el programa no tiene
    una firma digital de pago): toca **Más información → Ejecutar de todas formas**.
@@ -137,6 +137,27 @@ conexión reinicia el sistema, así que termina primero la venta.
 > **apoyo** escaneadas una por una se suman; una **cuenta dada de baja** deja de entrar en todas las farmacias. Todo
 > está explicado aquí abajo. **Antes de instalarla, haz el corte en cada farmacia.** No necesita cambios en la base
 > central; sí hay que publicar otra vez la función del celular y subir la app (ver [celular.md](celular.md)).
+> Versión 1.0.15: en la **Revisión semanal** cada turno se abre para ver su detalle (en el celular ya no
+> está *Inventarios* en el menú); ya no está el *inventario completo*; la venta cabe justo en la pantalla
+> (el ticket se desliza por dentro y se va solo al producto que se agregó; el total y COBRAR siempre se
+> ven) y las pantallas se acomodan mejor en celulares chicos y en monitores de 1024 px. No necesita
+> cambios en la base central ni en la función del celular; sí hay que subir otra vez la app del celular.
+> Versión 1.0.16: **Recomendaciones** para el jefe (qué pedir, lo más vendido, lo que sube o baja, lo que
+> no se mueve y lo de temporada; ver [jefe.md](jefe.md)) y el **ticket de cada farmacia** con su
+> dirección, teléfono y **RFC** (se capturan en **Administración → Sucursales**; al pie, *¡Gracias por su
+> preferencia!* y el horario). Necesita actualizar la base central y publicar otra vez la función del
+> celular; también hay que subir otra vez la app del celular.
+> Versión 1.0.17: pestaña **Gastos** en cada farmacia (cualquier cajero anota los gastos; los que salen
+> de la caja aparecen en el corte) y, para el jefe, **Gastos** con la estadística: en qué se gasta más,
+> cada farmacia y lo que queda cada mes (ver [jefe.md](jefe.md)). Además: al **eliminar un
+> departamento** se pregunta a cuál pasar sus productos, el ticket termina con un aviso que se cambia en
+> **Administración → Datos del ticket** (*Facturamos de martes a viernes*) y la lista de **bajo mínimo**
+> se desliza completa. Necesita actualizar la base central y publicar otra vez la función del celular;
+> también hay que subir otra vez la app del celular.
+> Versión 1.0.18: junta en un solo instalador los arreglos de la 1.0.14 y lo nuevo de la 1.0.15 a la 1.0.17.
+> Es la que se instala en las farmacias (tenían la 1.0.13). **Antes de instalarla, haz el corte en cada
+> farmacia.** La base central ya tiene lo que necesita; hay que publicar otra vez la función del celular y
+> subir la app del celular.
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.
