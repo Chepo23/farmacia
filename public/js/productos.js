@@ -307,13 +307,16 @@ function formularioInventario(p) {
 
 // ---------- Kardex: historial de movimientos de un producto ----------
 async function mostrarKardex(p) {
+  // El jefe y el administrador de la central eligen la farmacia (o todas); los demás ven la suya
+  const veTodas = App.usuario.rol === 'admin' && App.usuario.es_central === 1;
+  const opciones = veTodas ? App.sucursales : App.sucursales.filter((s) => s.id === App.usuario.sucursal_id);
   const modal = abrirModal(`
     <h3>Historial de movimientos — ${escaparHtml(p.descripcion)}</h3>
     <div class="kardex-filtros">
       <label>Sucursal
-        <select id="kx-sucursal" class="entrada">
-          <option value="">Todas</option>
-          ${App.sucursales.map((s) => `<option value="${s.id}" ${s.id === App.usuario.sucursal_id ? 'selected' : ''}>${escaparHtml(s.nombre)}</option>`).join('')}
+        <select id="kx-sucursal" class="entrada" ${veTodas ? '' : 'disabled'}>
+          ${veTodas ? '<option value="">Todas</option>' : ''}
+          ${opciones.map((s) => `<option value="${s.id}" ${s.id === App.usuario.sucursal_id ? 'selected' : ''}>${escaparHtml(s.nombre)}</option>`).join('')}
         </select>
       </label>
       <div class="existencias-sucursales" id="kx-existencias"></div>

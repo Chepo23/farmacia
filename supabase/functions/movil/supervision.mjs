@@ -759,7 +759,14 @@ export function crearSupervision({
     };
   }
 
-  function conteoParaMostrar(c, renglones, n, { completo = false, conRenglones = true } = {}) {
+  // Lo que ve quien cuenta a ciegas: cuántos lleva y cuántos cuadran, nunca cuántas piezas o cuánto dinero falta o sobra
+  // (con eso se adivina lo que dice el sistema). Las piezas y el dinero solo los ve el jefe.
+  function totalesCiegos(renglones) {
+    const { productos, contados, sin_diferencia, con_diferencia, por_contar, exactitud } = totales(renglones);
+    return { productos, contados, sin_diferencia, con_diferencia, por_contar, exactitud };
+  }
+
+  function conteoParaMostrar(c, renglones, n, { completo = false, conRenglones = true, conTotales = completo } = {}) {
     return {
       id: Number(c.id),
       sucursal_id: Number(c.sucursal_id),
@@ -776,7 +783,7 @@ export function crearSupervision({
       terminador: c.terminado_por == null ? '' : n.usuario(c.terminado_por),
       cerrado: c.cerrado || null,
       cerrador: c.cerrado_por == null ? '' : n.usuario(c.cerrado_por),
-      ...totales(renglones),
+      ...(conTotales ? totales(renglones) : totalesCiegos(renglones)),
       completo,
       ...(conRenglones ? { renglones: renglones.map((r) => (completo ? renglonCompleto(r, n) : renglonCiego(r))) } : {}),
     };
@@ -793,10 +800,10 @@ export function crearSupervision({
   }
 
   // Resumen sin renglones (para las tarjetas): cuántos lleva contados
-  async function resumenConteo(c) {
+  async function resumenConteo(c, { conTotales = false } = {}) {
     const filas = await todas(() => sb().from('conteo_detalle').select('decision,contado,diferencia,costo').eq('conteo_id', Number(c.id)).order('id'));
     const n = await nombres({ sucursales: [c.sucursal_id] });
-    return conteoParaMostrar(c, filas, n, { conRenglones: false });
+    return conteoParaMostrar(c, filas, n, { conRenglones: false, conTotales });
   }
 
   // Termina un conteo: lo que no se contó queda como "no contado" y, si hay diferencias, pasa a autorizar
@@ -932,7 +939,7 @@ export function crearSupervision({
     const turno = horaDe() < hora_tarde ? 'manana' : 'tarde';
     await cerrarAnteriores(sucursalId, hoy, turno);
     const abierto = await completoAbierto(sucursalId);
-    const completo = abierto ? await resumenConteo(abierto) : null;
+    const completo = abierto ? await resumenConteo(abierto, { conTotales: esJefe(usuario) }) : null;
     const buscar = async () => {
       const { data } = await consultar(sb().from('conteos').select('*').eq('sucursal_id', sucursalId).eq('fecha', hoy).eq('turno', turno).limit(1));
       return data && data[0] ? data[0] : null;
@@ -1084,7 +1091,7 @@ export function crearSupervision({
       detalle.push(...await todas(() => sb().from('conteo_detalle').select('conteo_id,decision,contado,diferencia,costo').in('conteo_id', lote).order('id')));
     }
     const n = await nombres({ sucursales: conteos.map((c) => c.sucursal_id), usuarios: conteos.flatMap((c) => [c.terminado_por, c.cerrado_por]) });
-    return conteos.map((c) => conteoParaMostrar(c, detalle.filter((d) => Number(d.conteo_id) === Number(c.id)), n, { conRenglones: false }));
+    return conteos.map((c) => conteoParaMostrar(c, detalle.filter((d) => Number(d.conteo_id) === Number(c.id)), n, { conRenglones: false, conTotales: jefe }));
   }
 
   async function cargarConteo(usuario, id) {
@@ -1402,7 +1409,7 @@ export function crearSupervision({
       descripcion: `${sucursal.nombre}: empezó un inventario completo ${depto ? `del departamento ${depto}` : 'de todos los productos'} (${productos.length} productos)`,
       detalle: { conteo_id: Number(c.id), departamento: depto, productos: productos.length },
     });
-    return resumenConteo(await conteoPorId(c.id));
+    return resumenConteo(await conteoPorId(c.id), { conTotales: true });
   }
 
   // El jefe cancela un inventario completo abierto (por ejemplo, si se empezó por error)
@@ -1420,7 +1427,7 @@ export function crearSupervision({
       descripcion: `${n.sucursal(c.sucursal_id)}: se canceló el ${tituloConteo(c).toLowerCase()} del ${c.fecha}`,
       detalle: { conteo_id: Number(c.id), cancelado: true },
     });
-    return resumenConteo(data[0]);
+    return resumenConteo(data[0], { conTotales: true });
   }
 
   // ---------- La lista del inventario de cada farmacia (la arma el jefe) ----------
@@ -1439,7 +1446,7 @@ export function crearSupervision({
       // Unos 30 segundos por producto (escanear, contar estante y bodega)
       minutos_por_turno: Math.ceil(productos.length / 2),
       productos: productos.map((p) => ({ producto_id: Number(p.id), codigo_barras: p.codigo_barras || null, descripcion: p.descripcion, departamento: p.departamento || '' })),
-      completo: abierto ? await resumenConteo(abierto) : null,
+      completo: abierto ? await resumenConteo(abierto, { conTotales: true }) : null,
     };
   }
 
@@ -1597,7 +1604,7 @@ export function crearSupervision({
       detalle.push(...await todas(() => sb().from('conteo_detalle').select('conteo_id,decision,contado,diferencia,costo').in('conteo_id', lote).order('id')));
     }
     const n = await nombres({ sucursales: conteos.map((c) => c.sucursal_id) });
-    const resumen = (c) => (c ? conteoParaMostrar(c, detalle.filter((d) => Number(d.conteo_id) === Number(c.id)), n, { conRenglones: false }) : null);
+    const resumen = (c) => (c ? conteoParaMostrar(c, detalle.filter((d) => Number(d.conteo_id) === Number(c.id)), n, { conRenglones: false, conTotales: true }) : null);
     const sucursales = [];
     for (const s of resumirInventario(datos)) {
       const deLaSucursal = conteos.filter((c) => Number(c.sucursal_id) === s.sucursal_id);

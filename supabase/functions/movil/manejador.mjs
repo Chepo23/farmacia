@@ -604,7 +604,8 @@ export function crearManejador({
   ruta('GET', /^\/api\/productos\/(\d+)\/kardex$/, async ({ usuario, params, url }) => {
     const producto = await productoPorId(params[0], { incluirInactivos: true });
     if (!producto) throw new ErrorApp('Producto no encontrado', { status: 404 });
-    const sucursal = Number(url.searchParams.get('sucursal_id')) || null;
+    // Los movimientos de las demás farmacias solo los ven el jefe y el administrador de la central
+    const sucursal = esAdminCentral(usuario) ? Number(url.searchParams.get('sucursal_id')) || null : Number(usuario.sucursal_id);
     const tope = Math.min(Math.max(Number(url.searchParams.get('limite')) || 100, 1), 500);
     const columnas = `id,producto_id,sucursal_id,tipo,cantidad,usuario_id,nota,fecha${centralTieneResultante ? ',existencia_resultante' : ''}`;
     let consulta = sb().from('movimientos_inventario').select(columnas).eq('producto_id', producto.id);
@@ -1010,15 +1011,20 @@ export function crearManejador({
     if (!a) return null;
     const { data: detalle } = await consultar(sb().from('apoyo_detalle').select('*').eq('apoyo_id', Number(a.id)).order('id').limit(2000));
     const usaInventario = new Map();
+    const piezasCaja = new Map(); // lo que llega en caja y se vende suelto: al revisar, cada caja escaneada son sus piezas
     for (const lote of lotes(idsValidos((detalle || []).map((d) => d.producto_id)), 150)) {
-      const { data: productos } = await consultar(sb().from('productos').select('id,usa_inventario').in('id', lote));
-      for (const p of productos || []) usaInventario.set(Number(p.id), p.usa_inventario === false || p.usa_inventario === 0 ? 0 : 1);
+      const { data: productos } = await consultar(sb().from('productos').select('id,usa_inventario,piezas_caja').in('id', lote));
+      for (const p of productos || []) {
+        usaInventario.set(Number(p.id), p.usa_inventario === false || p.usa_inventario === 0 ? 0 : 1);
+        if (Number(p.piezas_caja) >= 2) piezasCaja.set(Number(p.id), Number(p.piezas_caja));
+      }
     }
     const n = await nombresDe({ sucursales: [a.origen_id, a.destino_id], usuarios: [a.enviado_por, a.recibido_por] });
     const renglones = (detalle || []).map((d) => ({
       id: Number(d.id), producto_id: Number(d.producto_id), codigo_barras: d.codigo_barras || null, descripcion: d.descripcion || '',
       cantidad: r2(d.cantidad), cantidad_recibida: numeroONulo(d.cantidad_recibida),
       precio_venta: r2(d.precio_venta), usa_inventario: usaInventario.has(Number(d.producto_id)) ? usaInventario.get(Number(d.producto_id)) : 1,
+      piezas_caja: piezasCaja.get(Number(d.producto_id)) || null,
     }));
     return {
       id: Number(a.id), folio: Number(a.folio), estado: a.estado, nota: a.nota || '',

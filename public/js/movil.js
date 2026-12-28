@@ -583,7 +583,7 @@ async function capturar(texto) {
   if (!valor) return;
   if (M.vista === 'apoyos' && M.revision) {
     const renglon = renglonApoyoPorCodigo(valor);
-    if (renglon) return contarRenglonApoyo(renglon, 1);
+    if (renglon) return contarRenglonApoyo(renglon, piezasPorCaja(renglon));
   }
   if (M.vista === 'contar' && diaAbierto()) return capturarEnDia(valor);
   if (M.vista === 'movimientos') return filtrarMovimientosPorProducto(valor);
@@ -634,7 +634,7 @@ async function usarProducto(producto) {
     return;
   }
   if (M.vista === 'contar') {
-    await agregarConteo(producto, 1);
+    await agregarConteo(producto, piezasPorCaja(producto));
     return;
   }
   if (M.vista === 'cotizar') {
@@ -766,6 +766,8 @@ function pintarRecientes() {
 
 // Lo que llega en caja y se vende suelto (como ampolletas sin código): cuántas piezas trae la caja
 const piezasPorCaja = (producto) => (Number(producto && producto.piezas_caja) >= 2 ? Number(producto.piezas_caja) : 1);
+// En el renglón: cada escaneo de la caja suma todas sus piezas; las sueltas se corrigen con − y +
+const textoCaja = (r) => (piezasPorCaja(r) > 1 ? ` · <b>caja c/${cantidadTexto(piezasPorCaja(r))}</b>: cada escaneo suma ${cantidadTexto(piezasPorCaja(r))}` : '');
 const preguntaRecepcion = (producto) => (piezasPorCaja(producto) > 1
   ? `¿Cuántas cajas llegaron? Cada caja trae ${cantidadTexto(piezasPorCaja(producto))} piezas.`
   : '¿Cuántas piezas llegaron?');
@@ -1152,6 +1154,7 @@ async function agregarConteo(producto, cantidad) {
         codigo_barras: producto.codigo_barras,
         contado: 0,
         existencia_al_contar: existenciaEn(fresco),
+        piezas_caja: piezasPorCaja(fresco) > 1 ? piezasPorCaja(fresco) : null,
       };
       M.conteo.renglones.unshift(renglon);
     }
@@ -1162,7 +1165,7 @@ async function agregarConteo(producto, cantidad) {
   pintarConteo(producto.id);
   if (Escaner.abierto()) {
     Escaner.informar(`${escaparHtml(producto.descripcion)}<br>Contadas <b>${cantidadTexto(renglon.contado)}</b> · sistema ${cantidadTexto(renglon.existencia_al_contar)}`, {
-      boton: { texto: '+1', alPulsar: () => { Escaner.sonar('ok'); agregarConteo(producto, 1); } },
+      boton: { texto: piezasPorCaja(renglon) > 1 ? '+1 caja' : '+1', alPulsar: () => { Escaner.sonar('ok'); agregarConteo(producto, piezasPorCaja(renglon)); } },
     });
   }
   return renglon;
@@ -1176,7 +1179,7 @@ function pintarConteo(nuevo = null) {
     const texto = diferencia === 0 ? 'Cuadra' : diferencia > 0 ? `Sobran ${cantidadTexto(diferencia)}` : `Faltan ${cantidadTexto(-diferencia)}`;
     return `<li class="m-renglon ${r.producto_id === nuevo ? 'nuevo' : ''}" data-id="${r.producto_id}">
       <div><div class="m-renglon-nombre">${escaparHtml(r.descripcion)}</div>
-        <div class="m-renglon-dato">Sistema: ${cantidadTexto(r.existencia_al_contar)} · ${escaparHtml(r.codigo_barras || 'Sin código')}</div></div>
+        <div class="m-renglon-dato">Sistema: ${cantidadTexto(r.existencia_al_contar)} · ${escaparHtml(r.codigo_barras || 'Sin código')}${textoCaja(r)}</div></div>
       <button class="m-quitar" data-accion="quitar" aria-label="Quitar"><svg class="icono"><use href="#i-x"/></svg></button>
       <div class="m-paso">
         <button data-accion="menos" aria-label="Una menos"><svg class="icono"><use href="#i-menos"/></svg></button>
@@ -1659,7 +1662,7 @@ function contarRenglonApoyo(renglon, cantidad) {
     const completo = Math.abs(contado - renglon.cantidad) < 1e-9;
     Escaner.informar(`${escaparHtml(renglon.descripcion)}<br><b>${cantidadTexto(contado)} de ${cantidadTexto(renglon.cantidad)}</b>${completo ? ' ✓ completo' : ''}${sobra ? ' — llegaron de más' : ''}`, {
       error: sobra,
-      boton: { texto: '+1', alPulsar: () => { Escaner.sonar('ok'); contarRenglonApoyo(renglon, 1); } },
+      boton: { texto: piezasPorCaja(renglon) > 1 ? '+1 caja' : '+1', alPulsar: () => { Escaner.sonar('ok'); contarRenglonApoyo(renglon, piezasPorCaja(renglon)); } },
     });
   }
   return renglon;
@@ -1706,7 +1709,7 @@ function pintarRevision(nuevo = null) {
     return `<li class="m-renglon revision ${estado.clase} ${r.id === nuevo ? 'nuevo' : ''}" data-renglon="${r.id}">
       <span class="m-palomita"><svg class="icono"><use href="#i-check"/></svg></span>
       <div><div class="m-renglon-nombre">${escaparHtml(r.descripcion)}</div>
-        <div class="m-renglon-dato">Llegaron <b>${cantidadTexto(contado)}</b> de ${cantidadTexto(r.cantidad)} · ${escaparHtml(r.codigo_barras || 'Sin código')}</div></div>
+        <div class="m-renglon-dato">Llegaron <b>${cantidadTexto(contado)}</b> de ${cantidadTexto(r.cantidad)} · ${escaparHtml(r.codigo_barras || 'Sin código')}${textoCaja(r)}</div></div>
       <div class="m-paso">
         <button data-accion="menos" aria-label="Una menos"><svg class="icono"><use href="#i-menos"/></svg></button>
         <input type="number" inputmode="decimal" min="0" step="any" value="${cantidadTexto(contado)}" data-accion="cantidad" aria-label="Piezas que llegaron">
@@ -1944,7 +1947,7 @@ async function manejarEscaneo(codigo) {
     if (!M.revision) return false;
     const renglon = renglonApoyoPorCodigo(codigo);
     if (renglon) {
-      contarRenglonApoyo(renglon, 1);
+      contarRenglonApoyo(renglon, piezasPorCaja(renglon));
       return true;
     }
   }
@@ -1982,8 +1985,8 @@ async function manejarEscaneo(codigo) {
   }
   if (M.vista === 'recibir') agregarRecepcion(producto, 1);
   else if (M.vista === 'cotizar') agregarCotizacion(producto, 1);
-  else if (M.vista === 'apoyos') contarApoyo(producto, 1);
-  else await agregarConteo(producto, 1);
+  else if (M.vista === 'apoyos') contarApoyo(producto, piezasPorCaja(producto));
+  else await agregarConteo(producto, piezasPorCaja(producto));
   return true;
 }
 

@@ -265,6 +265,21 @@ function quitarTicket(i) {
   pintarVenta();
 }
 
+// Cierra el ticket que se cobró aunque mientras tanto se haya cambiado a otro
+function terminarTicket(ticket) {
+  const i = Tickets.lista.indexOf(ticket);
+  if (i < 0) return;
+  if (i === Tickets.actual) terminarTicketActual();
+  else quitarTicket(i);
+}
+
+// Clave de un cobro: si la respuesta se pierde y se vuelve a cobrar el mismo ticket, el servidor contesta la venta que
+// ya guardó en vez de registrarla otra vez (src/operaciones.js)
+function claveDeCobro() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
 // La venta de la pestaña se cobró o se canceló: si hay más tickets se cierra; si no, queda vacío
 function terminarTicketActual() {
   if (Tickets.lista.length > 1) {
@@ -1739,6 +1754,20 @@ async function prepararCobro(elegido) {
     }
     cobrando = true;
     App.modalBloqueado = true; // Esc ya no la quita: la venta se está guardando
+    // Se ve que se está cobrando y no se puede volver a picar mientras tanto
+    const botones = [...modal.querySelectorAll('#cobro-sin-imprimir, #cobro-imprimir, #cobro-cancelar')];
+    botones.forEach((b) => { b.disabled = true; });
+    let estado = modal.querySelector('.cobro-estado');
+    if (!estado) {
+      estado = document.createElement('p');
+      estado.className = 'texto-suave cobro-estado';
+      estado.setAttribute('role', 'status');
+      errorEl.before(estado);
+    }
+    estado.textContent = 'Cobrando… espera a que termine.';
+    estado.hidden = false;
+    const ticketCobrado = Venta;
+    if (!ticketCobrado.operacion) ticketCobrado.operacion = claveDeCobro();
     let precioNuevo = null; // { mensaje, total }
     let sinExistencia = null;
     try {
@@ -1763,10 +1792,11 @@ async function prepararCobro(elegido) {
           cliente_id: forma.value === 'credito' ? Number(cliente.value) : null,
           nota: modal.querySelector('#cobro-nota').value,
           cotizacion_id: Venta.cotizacion ? Venta.cotizacion.id : null,
+          operacion: ticketCobrado.operacion,
         },
       });
       cobrada = true;
-      terminarTicketActual();
+      terminarTicket(ticketCobrado);
       if (respuesta.cotizacion) revisarCotizaciones();
       if (imprimir) await imprimirTicket(respuesta.ventaId, false);
       mostrarVentaTerminada(respuesta);
@@ -1802,6 +1832,8 @@ async function prepararCobro(elegido) {
     } finally {
       cobrando = false;
       App.modalBloqueado = false;
+      botones.forEach((b) => { b.disabled = false; });
+      estado.hidden = true;
       if (escaneado.length && !cobrada && modal.isConnected) {
         cerrarModal(); // la venta sigue sin cobrar y su total va a cambiar
         aviso(errorEl.textContent, 'error', 6000);

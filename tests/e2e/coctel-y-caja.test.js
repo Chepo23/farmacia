@@ -188,6 +188,16 @@ test('inyecciones: venta por caja y cócteles', async (t) => {
     assert.equal(consulta.status, 200, JSON.stringify(consulta.body));
     assert.deepEqual([consulta.body.piezas_caja, consulta.body.precio_caja], [3, 80]);
 
+    // Al revisar un apoyo, el celular sabe cuántas piezas trae cada caja: cada caja escaneada suma 3, no 1
+    const apoyoId = central.db.prepare("INSERT INTO apoyos (folio, origen_id, destino_id, estado, enviado) VALUES (90, 2, 1, 'enviado', datetime('now'))")
+      .run().lastInsertRowid;
+    central.db.prepare("INSERT INTO apoyo_detalle (apoyo_id, producto_id, codigo_barras, descripcion, cantidad) VALUES (?, ?, '7500000000017', 'Ketorolaco 30 mg c/3', 6)")
+      .run(apoyoId, ids.keto);
+    const apoyo = await nube.pedir('GET', `/api/apoyos/${apoyoId}`, { token });
+    assert.equal(apoyo.status, 200, JSON.stringify(apoyo.body));
+    assert.deepEqual(apoyo.body.renglones.map((r) => [r.cantidad, r.piezas_caja]), [[6, 3]]);
+    central.db.prepare('DELETE FROM apoyos WHERE id = ?').run(apoyoId);
+
     const cambio = await nube.pedir('PUT', `/api/productos/${ids.keto}`, { token, cuerpo: { ...ketorolaco, piezas_caja: 3, precio_caja: 85 } });
     assert.equal(cambio.status, 200, JSON.stringify(cambio.body));
     assert.equal((await nube.pedir('PUT', `/api/productos/${ids.keto}`, { token, cuerpo: { ...ketorolaco, piezas_caja: 3, precio_caja: '' } })).status, 400);

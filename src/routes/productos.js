@@ -317,8 +317,10 @@ router.post('/:id/inventario', manejar(async (req, res) => {
 router.get('/:id/kardex', manejar(async (req, res) => {
   const producto = await catalogo.porId(req.params.id, { incluirInactivos: true });
   if (!producto) return res.status(404).json({ error: 'Producto no encontrado' });
+  // Los movimientos de las demás farmacias solo los ven el jefe y el administrador de la central
+  const veTodas = req.usuario.rol === 'admin' && Number(req.usuario.es_central) === 1;
   const resultado = await inventario.kardex(producto.id, {
-    sucursalId: req.query.sucursal_id || null,
+    sucursalId: veTodas ? req.query.sucursal_id || null : req.usuario.sucursal_id,
     limite: req.query.limite,
   });
   const { productos } = await inventario.conExistencias([producto], { sucursalId: req.usuario.sucursal_id });

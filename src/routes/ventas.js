@@ -41,8 +41,16 @@ function saldoCliente(clienteId) {
   );
 }
 
+// Una venta que no se pudo terminar se borra como si no hubiera pasado: si cobraba un préstamo, el préstamo vuelve a
+// quedar pendiente (y se sube otra vez, para que la central tampoco lo vea cobrado)
 function borrarVenta(ventaId) {
   db.transaction(() => {
+    const cobros = db
+      .prepare("SELECT prestamo_id, detalle_id, cantidad FROM prestamo_movimientos WHERE venta_id = ? AND tipo = 'cobro' AND anulado = 0")
+      .all(ventaId);
+    for (const c of cobros) db.prepare('UPDATE prestamo_detalle SET cobrado = MAX(0, cobrado - ?) WHERE id = ?').run(c.cantidad, c.detalle_id);
+    db.prepare("DELETE FROM prestamo_movimientos WHERE venta_id = ? AND tipo = 'cobro'").run(ventaId);
+    for (const id of new Set(cobros.map((c) => c.prestamo_id))) db.prepare('UPDATE prestamos SET subir = 1 WHERE id = ?').run(id);
     db.prepare('DELETE FROM venta_detalle WHERE venta_id = ?').run(ventaId);
     db.prepare('DELETE FROM ventas WHERE id = ?').run(ventaId);
   })();
@@ -429,7 +437,8 @@ router.post('/', manejar(async (req, res) => {
   const notaVenta = [cotizacion ? `Cotización folio ${cotizacion.folio}${cotizacion.cliente ? ` · ${cotizacion.cliente}` : ''}` : '',
     String(nota || '').trim()].filter(Boolean).join(' · ').slice(0, 300);
 
-  // 1) Se guarda la venta (así queda apartado el folio)
+  // 1) Se guarda la venta (así queda apartado el folio). Todavía no se sube a la central (subir = 0): si el inventario
+  // falla, se borra aquí y la central nunca la ve; se marca para subir cuando el inventario ya quedó
   let guardada;
   try {
     guardada = db.transaction(() => {
@@ -439,8 +448,8 @@ router.post('/', manejar(async (req, res) => {
       const id = db
         .prepare(
           `INSERT INTO ventas (folio, sucursal_id, usuario_id, cliente_id, forma_pago, total, pago, cambio,
-             pago_usd, tipo_cambio, pago_efectivo, pago_tarjeta, nota, cotizacion, impresiones)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+             pago_usd, tipo_cambio, pago_efectivo, pago_tarjeta, nota, cotizacion, impresiones, subir)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`
         )
         .run(
           siguiente, sucursalId, req.usuario.id, forma_pago === 'credito' ? Number(cliente_id) : null,
@@ -467,7 +476,6 @@ router.post('/', manejar(async (req, res) => {
             throw new ErrorApp(`El préstamo P-${r.prestamo.folio} cambió (¿ya lo regresaron o lo cobraron?): vuelve a cargarlo`);
           }
           anotarCobro.run(r.prestamo.prestamo_id, r.prestamo.detalle_id, r.cantidad, id, req.usuario.id);
-          db.prepare('UPDATE prestamos SET subir = 1 WHERE id = ?').run(r.prestamo.prestamo_id);
         }
       }
       return { ventaId: id, folio: siguiente };
@@ -502,7 +510,14 @@ router.post('/', manejar(async (req, res) => {
     throw error;
   }
   try {
-    existencias = db.transaction(() => plan.aplicarLocal())();
+    existencias = db.transaction(() => {
+      const quedan = plan.aplicarLocal();
+      // Ya quedó: ahora sí se suben la venta y el préstamo que cobró
+      db.prepare('UPDATE ventas SET subir = 1 WHERE id = ?').run(ventaId);
+      db.prepare("UPDATE prestamos SET subir = 1 WHERE id IN (SELECT prestamo_id FROM prestamo_movimientos WHERE venta_id = ? AND tipo = 'cobro')")
+        .run(ventaId);
+      return quedan;
+    })();
   } catch (error) {
     borrarVenta(ventaId);
     await plan.revertir();
@@ -758,8 +773,8 @@ router.post('/:id/devolver', manejar(async (req, res) => {
     const folio = db.prepare('SELECT COALESCE(MAX(folio), 0) + 1 AS f FROM ventas WHERE sucursal_id = ?').get(sucursalId).f;
     const id = db
       .prepare(
-        `INSERT INTO ventas (folio, sucursal_id, usuario_id, cliente_id, forma_pago, total, pago, cambio, nota, impresiones, devolucion_de)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)`
+        `INSERT INTO ventas (folio, sucursal_id, usuario_id, cliente_id, forma_pago, total, pago, cambio, nota, impresiones, devolucion_de, subir)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, 0)`
       )
       .run(folio, sucursalId, req.usuario.id, aCredito ? venta.cliente_id : null, aCredito ? 'credito' : 'efectivo', -total, -total,
         `Devolución de la venta folio ${venta.folio}: ${motivo}`, venta.id).lastInsertRowid;
@@ -788,6 +803,8 @@ router.post('/:id/devolver', manejar(async (req, res) => {
     borrarVenta(hecha.id);
     throw error;
   }
+  // Como la venta: se sube hasta que el inventario quedó
+  db.prepare('UPDATE ventas SET subir = 1 WHERE id = ?').run(hecha.id);
 
   const saldo = aCredito ? saldoCliente(venta.cliente_id) : null;
   bitacora.registrar({

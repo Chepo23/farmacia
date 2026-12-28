@@ -177,6 +177,10 @@ test('jefe: cuenta, movimientos, cambios e inventario del día', async (t) => {
     assert.equal(r.body.resultado, 'diferencia');
     assert.equal(r.body.renglon.estado, 'falta_motivo');
     assert.equal(r.body.renglon.sentido, 'faltan');
+    // Quien cuenta no recibe cuántas piezas ni cuánto dinero falta o sobra: con eso adivinaría lo que dice el sistema
+    const aCiegas = (await norte.get('/api/conteos/hoy')).body;
+    assert.deepEqual(['piezas_faltan', 'piezas_sobran', 'faltante', 'sobrante', 'por_autorizar'].filter((k) => k in aCiegas), []);
+    assert.deepEqual([aCiegas.contados, aCiegas.con_diferencia], [2, 1]);
     assert.equal((await contar(ibuprofeno, 10)).status, 400, 'no se cuenta una tercera vez');
     assert.equal((await norte.post(`/api/conteos/${lista.id}/terminar`, { dejar_pendientes: true })).body.codigo, 'FALTA_MOTIVO');
     assert.equal((await norte.post(`/api/conteos/${lista.id}/motivo`, { renglon_id: renglon(ibuprofeno).id, motivo: 'Caducado' })).status, 200);
