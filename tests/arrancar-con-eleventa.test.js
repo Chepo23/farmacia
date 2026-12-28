@@ -69,8 +69,8 @@ function exportaciones() {
   ].join('\r\n');
   return [
     { nombre: 'Nuevo León', archivo: 'nl.fdb', sucursal_id: 1, central: true, rfc: 'RIMA840116U87', hora_tarde: '16:00', exportado: { productosTexto: productosNL, historialTexto: texto(nl), departamentosTexto: DEPTOS } },
-    { nombre: 'Jazmín', archivo: 'jazmin.fdb', sucursal_id: 17, direccion: 'Av. Jazmín y Calle 44', telefono: '6530000001', rfc: 'XAXX010101000', hora_tarde: '13:00', exportado: { productosTexto: productosSuc, historialTexto: texto(jazmin), departamentosTexto: DEPTOS } },
-    { nombre: 'Libertad', archivo: 'libertad.fdb', crear: 'Sucursal Libertad y 47', direccion: 'Av. Libertad y 47', telefono: '6530000002', rfc: 'XEXX010101000', hora_tarde: '13:00', exportado: { productosTexto: productosSuc, historialTexto: texto(libertad), departamentosTexto: DEPTOS } },
+    { nombre: 'Jazmín', archivo: 'jazmin.fdb', sucursal_id: 17, direccion: 'Calle Tres 30', telefono: '6530000001', rfc: 'XAXX010101000', hora_tarde: '13:00', exportado: { productosTexto: productosSuc, historialTexto: texto(jazmin), departamentosTexto: DEPTOS } },
+    { nombre: 'Libertad', archivo: 'libertad.fdb', crear: 'Sucursal Libertad y 47', direccion: 'Calle Cuatro 40', telefono: '6530000002', rfc: 'XEXX010101000', hora_tarde: '13:00', exportado: { productosTexto: productosSuc, historialTexto: texto(libertad), departamentosTexto: DEPTOS } },
   ].map(({ exportado, ...f }) => ({ ...f, ...leerArchivo(exportado) }));
 }
 
@@ -85,8 +85,8 @@ test('arranque con el Eleventa de cada farmacia', async (t) => {
   t.after(() => central.cerrar());
   sembrarBase(central.db, {
     sucursales: [
-      { id: 1, nombre: 'Sucursal Nuevo León', direccion: 'Av. Nuevo León 37 y 38', telefono: '6531604847', es_central: true, activa: true },
-      { id: 17, nombre: 'Sucursal Jazmin y 44', direccion: 'Av. Jazmin y 44', telefono: '6531239874', es_central: false, activa: true },
+      { id: 1, nombre: 'Sucursal Nuevo León', direccion: 'Calle Uno 10', telefono: '6530000010', es_central: true, activa: true },
+      { id: 17, nombre: 'Sucursal Jazmin y 44', direccion: 'Calle Dos 20', telefono: '6530000017', es_central: false, activa: true },
     ],
     usuarios: [{ id: 1, nombre: 'Administrador', usuario: 'admin', password_hash: 'x', rol: 'admin', sucursal_id: 1, activo: true }],
     departamentos: [{ nombre: 'GENERICOS' }, { nombre: 'SIN DEPARTAMENTO' }],
@@ -167,8 +167,8 @@ test('arranque con el Eleventa de cada farmacia', async (t) => {
 
     const libertadId = db.prepare("SELECT id FROM sucursales WHERE nombre = 'Sucursal Libertad y 47'").get().id;
     const suc = (id) => db.prepare('SELECT direccion, telefono, rfc FROM sucursales WHERE id = ?').get(id);
-    assert.deepEqual(suc(libertadId), { direccion: 'Av. Libertad y 47', telefono: '6530000002', rfc: 'XEXX010101000' });
-    assert.deepEqual(suc(17), { direccion: 'Av. Jazmín y Calle 44', telefono: '6530000001', rfc: 'XAXX010101000' });
+    assert.deepEqual(suc(libertadId), { direccion: 'Calle Cuatro 40', telefono: '6530000002', rfc: 'XEXX010101000' });
+    assert.deepEqual(suc(17), { direccion: 'Calle Tres 30', telefono: '6530000001', rfc: 'XAXX010101000' });
     assert.equal(suc(1).rfc, 'RIMA840116U87');
     assert.deepEqual(db.prepare('SELECT sucursal_id, hora_tarde FROM conteo_config ORDER BY sucursal_id').all().map((c) => [c.sucursal_id, c.hora_tarde]),
       [[1, '16:00'], [17, '13:00'], [libertadId, '13:00']]);
