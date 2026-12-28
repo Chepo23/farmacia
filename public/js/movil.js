@@ -80,13 +80,13 @@ function fechaDia(texto) {
 const nombreSucursal = (id = M.sucursalId) => (M.sucursales.find((s) => s.id === Number(id)) || {}).nombre || '';
 
 let temporizadorAviso = null;
-function aviso(texto, tipo = '') {
+function aviso(texto, tipo = '', ms = null) {
   const el = $('m-aviso');
   el.textContent = texto;
   el.className = `m-aviso ${tipo}`;
   el.hidden = false;
   clearTimeout(temporizadorAviso);
-  temporizadorAviso = setTimeout(() => { el.hidden = true; }, tipo === 'error' ? 5000 : 3000);
+  temporizadorAviso = setTimeout(() => { el.hidden = true; }, ms || (tipo === 'error' ? 5000 : 3000));
 }
 
 // Contra el doble toque: el botón cuyo toque manda guardar algo (POST, PUT, DELETE) queda desactivado
@@ -145,9 +145,17 @@ async function pedirAlServidor(ruta, opciones = {}) {
   }
   let r;
   let datos;
+  // Con señal muy mala una petición puede no terminar nunca (se quedaba en "Aplicando…"): se corta a los 15 s si es
+  // una consulta o a los 30 s si guarda algo, y cuenta como sin conexión (lo que se guarda con clave se aclara
+  // después, sin repetirse). Quien pasa su propio signal maneja su propio límite.
+  const guarda = (opciones.method || 'GET') !== 'GET';
+  const limite = new AbortController();
+  const reloj = opciones.signal ? null : setTimeout(() => limite.abort(), guarda ? 30000 : 15000);
+  const lento = guarda ? setTimeout(() => aviso('La señal está lenta: sigue intentando…', '', 6000), 8000) : null;
   try {
     r = await fetch(NUBE + ruta, {
       ...opciones,
+      signal: opciones.signal || limite.signal,
       headers: cabeceras,
       body: opciones.body ? JSON.stringify(opciones.body) : undefined,
     });
@@ -156,7 +164,12 @@ async function pedirAlServidor(ruta, opciones = {}) {
       return {};
     });
   } catch {
-    throw errorSinConexion();
+    const error = errorSinConexion();
+    if (limite.signal.aborted) error.message = 'La señal está muy débil y no hubo respuesta. Inténtalo otra vez en un momento.';
+    throw error;
+  } finally {
+    clearTimeout(reloj);
+    clearTimeout(lento);
   }
   if (r.status === 401) {
     if (NUBE) {
@@ -2027,7 +2040,10 @@ async function manejarEscaneo(codigo) {
 // Abre la cámara; el botón "atrás" del celular la cierra
 async function abrirCamara(opciones, { alFallar } = {}) {
   Escaner.prepararSonido();
+  let quitada = false; // si la cámara no abre, cerrar() y el catch la quitarían dos veces (y la app se salía)
   const quitarCapa = () => {
+    if (quitada) return;
+    quitada = true;
     if (history.state && history.state.capa === 'camara') {
       ignorarPop = true;
       history.back();
@@ -2055,7 +2071,7 @@ function escanear() {
     alTeclear: () => $('entrada-codigo').focus(),
   }, {
     alFallar: (error) => {
-      aviso(error.message, 'error');
+      aviso(error.message, 'error', 10000);
       $('entrada-codigo').focus();
     },
   });
@@ -2120,6 +2136,8 @@ function pintarEncabezado() {
 $('m-sucursal').addEventListener('change', (e) => {
   M.sucursalId = Number(e.target.value);
   try { localStorage.setItem(`farmacia.movil.${M.usuario.id}.sucursal`, M.sucursalId); } catch { /* sin almacenamiento */ }
+  // El conteo que estaba abierto era de la otra farmacia
+  Object.assign(M.dia, { turno: null, completo: null, conteo: null, abierto: false, departamento: '' });
   cargarBorradores();
   if (M.producto) mostrarProducto(M.producto);
   if (M.vista === 'contar') cargarDia();

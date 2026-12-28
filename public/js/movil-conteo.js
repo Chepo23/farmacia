@@ -29,11 +29,18 @@ async function cargarDia({ silencioso = false } = {}) {
     const hoy = await api(`/api/conteos/hoy?sucursal_id=${M.sucursalId}`);
     M.dia.turno = hoy;
     M.dia.completo = hoy.completo || null;
-    // Lo que se está contando se refresca: el del turno o el inventario completo
+    // Lo que se está contando se refresca: el del turno o el inventario completo. Si cambió la farmacia o el turno (la
+    // mañana se cierra sola al empezar la tarde), lo que estaba abierto ya no es lo de ahora: se cierra aquí también.
     if (M.dia.abierto && M.dia.conteo) {
-      M.dia.conteo = M.dia.conteo.turno === 'completo'
-        ? await api(`/api/conteos/${M.dia.conteo.id}`)
-        : (hoy.id === M.dia.conteo.id ? hoy : M.dia.conteo);
+      const otraFarmacia = Number(M.dia.conteo.sucursal_id) !== Number(M.sucursalId);
+      const otroTurno = M.dia.conteo.turno !== 'completo' && hoy.id !== M.dia.conteo.id;
+      if (otraFarmacia || otroTurno) {
+        M.dia.conteo = null;
+        M.dia.abierto = false;
+        if (otroTurno && !otraFarmacia) aviso('Ya empezó el otro turno: el inventario anterior se cerró solo', 'error', 8000);
+      } else {
+        M.dia.conteo = M.dia.conteo.turno === 'completo' ? await api(`/api/conteos/${M.dia.conteo.id}`) : hoy;
+      }
     }
   } catch (error) {
     M.dia.error = error.message;
@@ -43,6 +50,14 @@ async function cargarDia({ silencioso = false } = {}) {
   if (!diaAbierto()) M.dia.abierto = false;
   pintarDia();
 }
+
+// El turno cambia a la hora de la tarde: mientras se está en Contar se revisa cada minuto y al volver a la app
+setInterval(() => {
+  if (M.usuario && M.vista === 'contar' && !document.hidden) cargarDia({ silencioso: true });
+}, 60000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && M.usuario && M.vista === 'contar') cargarDia({ silencioso: true });
+});
 
 function textoRenglonDia(r) {
   if (r.estado === 'cuadra') return `Cuadró (${cantidadTexto(r.contado)})`;

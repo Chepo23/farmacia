@@ -260,6 +260,11 @@ test('jefe: cuenta, movimientos, cambios e inventario del día', async (t) => {
     const r = manana.renglones.find((x) => x.producto_id === paracetamol);
     assert.equal((await norte.post(`/api/conteos/${manana.id}/contar`, { renglon_id: r.id, contado: 5 })).body.resultado, 'cuadra');
     assert.equal((await jefa.put('/api/conteos/config', { sucursal_id: 2, hora_tarde: '00:00' })).status, 200);
+    // Un celular que se quedó con la lista de la mañana abierta ya no cuenta en ella: se cierra sola y lo dice
+    const otro = manana.renglones.find((x) => x.producto_id !== paracetamol);
+    const tardio = await norte.post(`/api/conteos/${manana.id}/contar`, { renglon_id: otro.id, contado: 1 });
+    assert.equal(tardio.body.codigo, 'CONTEO_CERRADO');
+    assert.match(tardio.body.error, /el de la mañana se cerró solo/);
     const tarde = (await norte.get('/api/conteos/hoy')).body;
     assert.equal(tarde.turno, 'tarde');
     const cerrado = (await jefa.get(`/api/conteos/${manana.id}`)).body;

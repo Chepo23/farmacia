@@ -17,6 +17,8 @@ const Escaner = (() => {
   let lienzo = null;
   let contexto = null;
   let corriendo = false;
+  let abriendo = false; // mientras se pide la cámara también cuenta como abierta (el botón atrás la cierra)
+  let intento = 0; // cada abrir/cerrar cambia el número: lo que llega tarde de un intento viejo se apaga
   let pausado = false;
   let opciones = null;
   let ultimo = { texto: '', hora: 0 };
@@ -181,14 +183,21 @@ const Escaner = (() => {
     temporizador = setTimeout(ciclo, detector ? 110 : 160);
   }
 
-  async function encenderCamara() {
+  async function encenderCamara(mio = intento) {
     const video = indiceCamara >= 0 && camaras[indiceCamara]
       ? { deviceId: { exact: camaras[indiceCamara].deviceId } }
       : { facingMode: { ideal: 'environment' } };
-    flujo = await navigator.mediaDevices.getUserMedia({
+    const nuevo = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { ...video, width: { ideal: 1280 }, height: { ideal: 720 } },
     });
+    // Se cerró mientras se abría: la cámara que llegó tarde se apaga (si no, se quedaba prendida)
+    if (mio !== intento) {
+      nuevo.getTracks().forEach((t) => t.stop());
+      return false;
+    }
+    apagarCamara(); // la de antes, si quedó alguna
+    flujo = nuevo;
     el.video.srcObject = flujo;
     await el.video.play().catch(() => {});
     pista = flujo.getVideoTracks()[0];
@@ -205,6 +214,7 @@ const Escaner = (() => {
       camaras = [];
     }
     el.camara.hidden = camaras.length < 2;
+    return true;
   }
 
   function apagarCamara() {
@@ -219,7 +229,8 @@ const Escaner = (() => {
       return 'La cámara solo funciona si abres el sistema con https:// (pide la dirección segura al administrador). Mientras tanto escribe el código o usa un lector Bluetooth.';
     }
     if (error && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
-      return 'No se dio permiso para usar la cámara. Actívalo en la configuración del navegador para este sitio.';
+      return 'No se dio permiso para usar la cámara. En Android: toca el candado junto a la dirección → Permisos → Cámara → Permitir. '
+        + 'En iPhone: Ajustes → Safari → Cámara → Permitir. Mientras, escribe el código.';
     }
     if (error && (error.name === 'NotFoundError' || error.name === 'OverconstrainedError')) {
       return 'No se encontró una cámara disponible en este dispositivo.';
@@ -240,18 +251,29 @@ const Escaner = (() => {
     el.ultimo.hidden = true;
     el.capa.classList.toggle('qr', nuevas.formatos === 'qr');
     el.capa.hidden = false;
+    const mio = ++intento;
+    abriendo = true;
     try {
       await prepararLector(nuevas.formatos === 'qr' ? 'qr' : 'barras');
-      await encenderCamara();
+      if (mio !== intento) return; // se cerró mientras se preparaba
+      if (!(await encenderCamara(mio))) return;
     } catch (error) {
+      if (mio !== intento) return; // ya se había cerrado: no hay nada que avisar
       cerrar();
       throw new Error(mensajeDeError(error));
     }
+    if (mio !== intento) {
+      apagarCamara();
+      return;
+    }
+    abriendo = false;
     corriendo = true;
     ciclo();
   }
 
   function cerrar() {
+    intento += 1;
+    abriendo = false;
     corriendo = false;
     clearTimeout(temporizador);
     apagarCamara();
@@ -307,6 +329,6 @@ const Escaner = (() => {
     sonar,
     prepararSonido,
     pausar: (valor) => { pausado = Boolean(valor); },
-    abierto: () => corriendo,
+    abierto: () => corriendo || abriendo,
   };
 })();

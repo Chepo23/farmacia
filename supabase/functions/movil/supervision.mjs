@@ -1053,6 +1053,20 @@ export function crearSupervision({
     if (!c) throw new ErrorApp('Conteo no encontrado', { status: 404 });
     await sucursalDelConteo(usuario, c.sucursal_id);
     if (c.estado !== 'abierto') throw new ErrorApp('Este inventario ya se terminó; actualiza la pantalla', { codigo: 'CONTEO_CERRADO' });
+    // Su turno ya pasó (es de otro día, o es el de la mañana y ya empezó la tarde): se cierra solo y ya no se cuenta en él
+    // (un celular que se quedó con la lista vieja abierta guardaba ahí lo del turno nuevo)
+    const t = turnoDe(c);
+    if (t !== 'completo') {
+      const hoy = diaDe();
+      const { hora_tarde } = await configDe(c.sucursal_id);
+      const turno = horaDe() < hora_tarde ? 'manana' : 'tarde';
+      if (c.fecha < hoy || (c.fecha === hoy && t === 'manana' && turno === 'tarde')) {
+        await cerrarAnteriores(Number(c.sucursal_id), hoy, turno);
+        throw new ErrorApp(c.fecha < hoy
+          ? 'Ese inventario era de otro día y ya se cerró; actualiza la pantalla'
+          : 'Ya empezó el inventario de la tarde: el de la mañana se cerró solo. Actualiza la pantalla.', { codigo: 'CONTEO_CERRADO' });
+      }
+    }
     return c;
   }
 
