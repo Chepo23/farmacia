@@ -11,8 +11,12 @@ const { crearDirTemporal, borrarDir, esperar } = require('../helpers/temporal');
 
 const CODIGO = '7501000000017';
 const INICIAL = 1000; // piezas al empezar: de sobra para todas las ventas de la prueba, aunque la computadora sea rápida
-const LECTURA_MS = 700; // lo más que espera lo que se consulta con el cliente enfrente
-const CONSULTA_MS = 2500; // lo que espera todo lo demás
+// Lo más que espera la caja a la central con el cliente enfrente (escanear, buscar, cobrar, entrar). Esperar a la
+// central tarda por lo menos esto, y así se distingue de lo que tarda la propia computadora: cada venta espera a que el
+// disco confirme que quedó guardada (lo que la protege de un apagón), y con el disco ocupado (OneDrive, el antivirus)
+// eso llegó a tardar 3/4 de segundo. Con 700 ms la prueba fallaba de vez en cuando sin que la caja esperara a nadie.
+const LECTURA_MS = 2000;
+const CONSULTA_MS = 3500; // lo que espera todo lo demás: lo que sí espera a la central nunca llega a esto
 const CAIDA_MS = 900; // cada cuánto se pregunta si ya contesta
 const envExtra = {
   CENTRAL_ESPERA_LECTURA_MS: String(LECTURA_MS),
@@ -52,7 +56,7 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.inventarioPendiente, true);
     vendidas += 1;
-    assert.ok(ms < LECTURA_MS + 700, `tardó ${ms} ms`);
+    assert.ok(ms < CONSULTA_MS, `tardó ${ms} ms`);
     assert.equal((await situacion()).falla?.tipo, 'red', 'el aviso de la barra lo dice');
   });
 
@@ -84,7 +88,7 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
     });
     const { ms, r } = await cronometrar(intento);
     assert.equal(r.status, 401);
-    assert.ok(ms < LECTURA_MS + 700, `tardó ${ms} ms`);
+    assert.ok(ms < CONSULTA_MS, `tardó ${ms} ms`);
   });
 
   await t.test('al abrir el programa así, se entra y se vende', async () => {
@@ -92,7 +96,7 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
     pc = await iniciarServidor({ nombre: 'norte', centralUrl: central.url, dbPath, envExtra });
     const otra = cliente(pc.base);
     const { ms } = await cronometrar(() => otra.login('cajero2', '1234'));
-    assert.ok(ms < LECTURA_MS + 700, `tardó ${ms} ms`);
+    assert.ok(ms < CONSULTA_MS, `tardó ${ms} ms`);
     const escaneo = await cronometrar(() => otra.get(`/api/productos/codigo/${CODIGO}`));
     assert.equal(escaneo.r.body.existencia_local, INICIAL - vendidas);
     assert.ok(escaneo.ms < LECTURA_MS, `tardó ${escaneo.ms} ms`);
@@ -108,7 +112,8 @@ test('con el módem prendido pero sin internet la caja no se congela', async (t)
   await t.test('cuando regresa el internet se da cuenta sola y sube lo vendido una sola vez', async () => {
     central.simularColgada(false);
     let estado = await situacion();
-    for (let i = 0; i < 60 && !estado.disponible; i += 1) {
+    // Puede quedar una pregunta colgada de antes (hasta CONSULTA_MS) y la siguiente sale CAIDA_MS después
+    for (let i = 0; i < 100 && !estado.disponible; i += 1) {
       await esperar(100);
       estado = await situacion();
     }
