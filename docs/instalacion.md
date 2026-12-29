@@ -15,7 +15,7 @@ Windows.
 
 ## 1. Instalar
 
-1. Busca el instalador **`Farmacia-Instalador-1.0.18.exe`** en la carpeta `dist-escritorio` del sistema.
+1. Busca el instalador **`Farmacia-Instalador-1.0.19.exe`** en la carpeta `dist-escritorio` del sistema.
    Como está en OneDrive, en otra computadora puedes descargarlo desde OneDrive, o pasarlo con una USB.
 2. Ábrelo. La primera vez Windows puede mostrar **"Windows protegió su PC"** (el programa no tiene
    una firma digital de pago): toca **Más información → Ejecutar de todas formas**.
@@ -155,7 +155,7 @@ conexión reinicia el sistema, así que termina primero la venta.
 > se desliza completa. Necesita actualizar la base central y publicar otra vez la función del celular;
 > también hay que subir otra vez la app del celular.
 > Versión 1.0.18: junta en un solo instalador los arreglos de la 1.0.14 y lo nuevo de la 1.0.15 a la 1.0.17.
-> Es la que se instala en las farmacias (tenían la 1.0.13). **Antes de instalarla, haz el corte en cada
+> **Antes de instalarla, haz el corte en cada
 > farmacia.** La base central necesita una tabla nueva (`configuracion`): con ella, los **datos del ticket**
 > (nombre del negocio, lema, RFC general, mensajes) y la dirección de la app del celular se capturan una
 > sola vez en la computadora de la central y salen igual en todas las farmacias; el ancho del papel sigue
