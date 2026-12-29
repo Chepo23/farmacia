@@ -161,6 +161,17 @@ conexión reinicia el sistema, así que termina primero la venta.
 > sola vez en la computadora de la central y salen igual en todas las farmacias; el ancho del papel sigue
 > siendo de cada computadora. Sin esa tabla todo funciona como antes. Además hay que publicar otra vez la
 > función del celular y subir la app del celular.
+> Versión 1.0.19: el **inventario es una vez por semana**. Cada farmacia cuenta su lista el día que pueda, de lunes
+> a domingo (si no la terminan, el domingo a medianoche se cierra sola con lo que se contó), y la **Revisión
+> semanal** muestra la semana y las 3 anteriores (como el Excel de antes: los productos en renglones y las
+> semanas en columnas, con quién contó y quién cobró). Ya no hay turnos de mañana y tarde. La base central
+> ya tiene el cambio que necesita (la tabla `conteos` acepta el inventario de la semana) y la función del
+> celular ya está publicada; falta subir la app del celular e instalar esta versión en todas las
+> computadoras. **Antes de instalarla, haz el corte en cada farmacia.** El jefe arma la lista de cada
+> farmacia que todavía no tenga (sin lista no hay inventario de la semana). También trae dos arreglos de la caja: si
+> justo al entrar se escaneaba un producto y se presionaba F12, se abrían dos ventanas de apertura y después F12
+> ya no abría el cobro hasta cerrar el programa (ya no pasa), y el corte muestra desde cuándo está abierta la
+> caja con la fecha fácil de leer.
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.
