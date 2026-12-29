@@ -46,7 +46,8 @@ async function cargarCorte() {
     Corte.pendiente = pendiente;
     const p = pendiente;
     const poner = (id, texto) => { document.getElementById(id).textContent = texto; };
-    poner('corte-apertura', p.apertura_fecha ? `Caja abierta desde ${p.apertura_fecha.slice(0, 16)} · dólar a ${dinero(p.tipo_cambio)}` : 'Sin apertura de caja');
+    const abrio = p.apertura_fecha ? fechaHora(String(p.apertura_fecha).replace(' ', 'T')) || p.apertura_fecha.slice(0, 16) : '';
+    poner('corte-apertura', p.apertura_fecha ? `Caja abierta desde el ${abrio} · dólar a ${dinero(p.tipo_cambio)}` : 'Sin apertura de caja');
     document.getElementById('boton-corregir-apertura').hidden = !p.apertura_fecha;
     poner('corte-num', p.num_ventas);
     poner('corte-efectivo', dinero(p.efectivo));

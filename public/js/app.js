@@ -323,7 +323,17 @@ document.addEventListener('keydown', (e) => {
 // Si falta el corte de un turno de otro día, primero se pregunta qué hacer con él.
 // cancelable: cuando se pide después de un corte (al cobrar o con "Abrir caja") se puede cancelar.
 // Regresa true si quedó un turno con el cual cobrar.
-async function pedirApertura({ cancelable = false } = {}) {
+// Si ya se está pidiendo (al entrar y con F12 casi al mismo tiempo), se espera esa misma ventana: si se abriera
+// otra encima, la de abajo se quedaría esperando para siempre y F12 ya no abriría el cobro.
+let aperturaEnCurso = null;
+function pedirApertura(opciones = {}) {
+  if (!aperturaEnCurso) {
+    aperturaEnCurso = pedirAperturaUnaVez(opciones).finally(() => { aperturaEnCurso = null; });
+  }
+  return aperturaEnCurso;
+}
+
+async function pedirAperturaUnaVez({ cancelable = false } = {}) {
   const turno = await api('/api/cortes/turno');
   App.apertura = turno.apertura;
   App.sinCorte = turno.sin_corte;
@@ -488,7 +498,8 @@ function pedirCorteOlvidado({ cancelable }) {
         cerrar(true);
       } catch (err) {
         if (err.codigo === 'TURNO_CERRADO') { // el corte se hizo mientras tanto, desde otra ventana
-          cerrar(await pedirApertura({ cancelable }));
+          // Sigue dentro de la misma petición de apertura (pedirApertura esperaría a esta ventana)
+          cerrar(await pedirAperturaUnaVez({ cancelable }));
           return;
         }
         errorEl.textContent = err.message;
@@ -824,7 +835,7 @@ async function iniciar() {
   if (Number(App.usuario.jefe) === 1) document.querySelectorAll('.solo-jefe').forEach((el) => { el.hidden = false; });
   revisarSincronizacion();
   setInterval(revisarSincronizacion, 30000);
-  document.getElementById('entrada-codigo').focus();
+  if (!hayModalAbierto()) document.getElementById('entrada-codigo').focus(); // no se le quita el foco al cobro que ya se abrió
   document.dispatchEvent(new Event('app:listo'));
 }
 
