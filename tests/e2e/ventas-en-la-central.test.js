@@ -54,8 +54,10 @@ test('las ventas de cada caja llegan a la central y el jefe ve todas las farmaci
   });
 
   await t.test('todo sube a la central sin duplicar, con su caja y su corte', async () => {
+    // El saldo de la clienta también se espera: si una vuelta la subió justo antes del abono (con 100), el abono
+    // la deja pendiente otra vez y su saldo nuevo llega en la vuelta siguiente
     await esperarQue(() => contar('ventas') === 5 && contar('cortes') === 1 && contar('abonos') === 1 && contar('clientes') === 1
-      && contar('ventas', 'corte_clave IS NOT NULL') === 4, 'que suba todo');
+      && contar('ventas', 'corte_clave IS NOT NULL') === 4 && central.db.prepare('SELECT saldo FROM clientes').get().saldo === 70, 'que suba todo');
     assert.equal(contar('cajas'), 2);
     assert.deepEqual(central.db.prepare('SELECT sucursal_id, numero FROM cajas ORDER BY sucursal_id').all().map((c) => [c.sucursal_id, c.numero]), [[1, 1], [2, 1]]);
     const deNorte = central.db.prepare('SELECT * FROM ventas WHERE sucursal_id = 2 ORDER BY folio').all();
