@@ -75,6 +75,16 @@ const stmt = {
   productoLocal: db.prepare('SELECT id, descripcion FROM productos WHERE id = ?'),
   sucursalLocal: db.prepare('SELECT id FROM sucursales WHERE id = ?'),
   usuarioLocal: db.prepare('SELECT id FROM usuarios WHERE id = ?'),
+  enCursoIntento: db.prepare(
+    `INSERT INTO inventario_en_curso (operacion, producto_id, sucursal_id, usuario_id, intento) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (operacion, producto_id, sucursal_id) DO UPDATE SET intento = excluded.intento, resultado = NULL, reverso = NULL`
+  ),
+  enCursoEntro: db.prepare('UPDATE inventario_en_curso SET intento = NULL, resultado = ? WHERE operacion = ? AND producto_id = ? AND sucursal_id = ?'),
+  enCursoReverso: db.prepare('UPDATE inventario_en_curso SET reverso = ? WHERE operacion = ? AND producto_id = ? AND sucursal_id = ?'),
+  enCursoQuitar: db.prepare('DELETE FROM inventario_en_curso WHERE operacion = ? AND producto_id = ? AND sucursal_id = ?'),
+  enCursoTerminar: db.prepare('DELETE FROM inventario_en_curso WHERE operacion = ?'),
+  enCursoDe: db.prepare('SELECT * FROM inventario_en_curso WHERE operacion = ? ORDER BY rowid'),
+  enCursoTodas: db.prepare('SELECT DISTINCT operacion FROM inventario_en_curso'),
 };
 
 function pendienteDe(productoId, sucursalId) {
@@ -571,15 +581,64 @@ const NOTA_REVERSO = 'Reverso automático de una operación que no se completó'
 
 // La operación no se completó, pero de estos productos no se supo si su cambio había entrado a la central. Queda
 // anotado para revisarlo al volver la conexión: si entró, se deshace. (Un ajuste no: repetirlo da lo mismo.)
-function encolarReversosEnDuda(grupos, usuarioId) {
-  for (const g of grupos) {
-    if (!g.intento || g.movs.some((m) => m.fijar !== null)) continue;
-    encolar({
-      producto_id: g.producto_id, sucursal_id: g.sucursal_id, tipo: 'entrada', cantidad: 0, delta: 0, usuario_id: usuarioId,
-      nota: NOTA_REVERSO, estado: 'delta', intento: dudaDe(g.intento, null, { reverso: true }),
-    });
-  }
+function encolarReversosEnDuda(grupos, usuarioId, diario = null) {
+  db.transaction(() => {
+    for (const g of grupos) {
+      diario?.quitar(g); // ya lo lleva la cola
+      if (!g.intento || g.movs.some((m) => m.fijar !== null)) continue;
+      encolar({
+        producto_id: g.producto_id, sucursal_id: g.sucursal_id, tipo: 'entrada', cantidad: 0, delta: 0, usuario_id: usuarioId,
+        nota: NOTA_REVERSO, estado: 'delta', intento: dudaDe(g.intento, null, { reverso: true }),
+      });
+    }
+  })();
 }
+
+// ---------- Lo que un cobro ya le mandó a la central, por si se va la luz a la mitad ----------
+// Cobros, devoluciones y cancelaciones anotan aquí cada cambio antes de mandarlo a la central, y lo borran en la misma
+// transacción en que terminan. Si el programa se cierra antes, al arrancar se regresa lo que alcanzó a entrar
+// (recuperarEnCurso): la operación queda como si no hubiera pasado.
+function diarioDe(operacion, usuarioId) {
+  if (!operacion) return null;
+  const donde = (g) => [operacion, g.producto_id, g.sucursal_id];
+  return {
+    // Justo antes de mandar el cambio (null: la central contestó que no entró)
+    intento: (g, intento) => (intento
+      ? stmt.enCursoIntento.run(...donde(g), usuarioId || null, JSON.stringify(intento))
+      : stmt.enCursoQuitar.run(...donde(g))),
+    entro: (r) => stmt.enCursoEntro.run(JSON.stringify({
+      anterior: r.anterior, existencia: r.existencia, marca: r.marca, filas: filasMovimiento([r], usuarioId),
+    }), ...donde(r)),
+    // Se está regresando porque la operación falló
+    reverso: (r, intento) => stmt.enCursoReverso.run(intento ? JSON.stringify(intento) : null, ...donde(r)),
+    quitar: (g) => stmt.enCursoQuitar.run(...donde(g)),
+    terminar: () => stmt.enCursoTerminar.run(operacion),
+  };
+}
+
+// Al arrancar, de una operación que no terminó: lo que entró seguro se regresa (y lo que se hizo queda en el historial, sin
+// repetirlo si ya estaba); lo que no se sabe si entró se aclara al volver la conexión, como cualquier reverso en duda.
+// Va dentro de la transacción de quien deshace la operación.
+function recuperarEnCurso(operacion) {
+  for (const f of stmt.enCursoDe.all(operacion)) {
+    const base = { producto_id: f.producto_id, sucursal_id: f.sucursal_id, usuario_id: f.usuario_id, nota: NOTA_REVERSO, estado: 'delta' };
+    if (f.resultado) {
+      const r = JSON.parse(f.resultado);
+      for (const fila of r.filas || []) encolar({ ...fila, delta: 0, estado: 'movimiento', momento: r.marca });
+      const delta = r2(r.anterior - r.existencia);
+      if (Math.abs(delta) < EPS) continue;
+      const enVuelo = f.reverso ? JSON.parse(f.reverso) : null; // ya se estaba regresando: si ese regreso entró, ya no
+      encolar({
+        ...base, tipo: delta > 0 ? 'entrada' : 'salida', cantidad: Math.abs(delta), delta, intento: enVuelo && dudaDe(enVuelo, enVuelo.final),
+      });
+    } else if (f.intento) {
+      encolar({ ...base, tipo: 'entrada', cantidad: 0, delta: 0, intento: dudaDe(JSON.parse(f.intento), null, { reverso: true }) });
+    }
+  }
+  stmt.enCursoTerminar.run(operacion);
+}
+
+const operacionesEnCurso = () => stmt.enCursoTodas.all().map((f) => f.operacion);
 
 function registrarMovimientoLocal(m, usuarioId, resultante, sufijoNota = '') {
   if (!usuarioId || !stmt.usuarioLocal.get(usuarioId)) return; // el historial local requiere un usuario conocido
@@ -588,26 +647,38 @@ function registrarMovimientoLocal(m, usuarioId, resultante, sufijoNota = '') {
 
 // Deshace en la central grupos ya aplicados (si no hay red, el reverso se encola).
 // registrar: lo que se deshace ya estaba en el historial; si no, su reverso tampoco se anota
-async function compensar(resultados, usuarioId, { registrar = false } = {}) {
+// diario: el de la operación (diarioDe), que va diciendo qué ya se regresó por si se va la luz a la mitad
+async function compensar(resultados, usuarioId, { registrar = false, diario = null } = {}) {
   for (const r of resultados) {
     const delta = r2(r.anterior - r.existencia);
-    if (Math.abs(delta) < EPS) continue;
+    if (Math.abs(delta) < EPS) {
+      diario?.quitar(r);
+      continue;
+    }
     const grupo = {
       producto_id: r.producto_id,
       sucursal_id: r.sucursal_id,
       minimo: null,
       movs: [{ producto_id: r.producto_id, sucursal_id: r.sucursal_id, delta, fijar: null, validar: false, tipo: delta > 0 ? 'entrada' : 'salida', cantidad: Math.abs(delta), nota: NOTA_REVERSO }],
     };
+    const anotar = (intento) => {
+      grupo.intento = intento;
+      diario?.reverso(r, intento);
+    };
     try {
-      const hecho = await casCentral(grupo, { validar: false });
+      const hecho = await casCentral(grupo, { validar: false, anotar });
+      diario?.quitar(r);
       if (registrar) await insertarMovimientosCentral(filasMovimiento([hecho], usuarioId)).catch(() => {});
     } catch {
       // Sin red (o la central rechazó): el reverso queda en la cola y se aplica después
       const [reverso] = grupo.movs;
-      encolar({
-        ...reverso, cantidad: registrar ? reverso.cantidad : 0, usuario_id: usuarioId, estado: 'delta',
-        intento: grupo.intento && dudaDe(grupo.intento, grupo.intento.final),
-      });
+      db.transaction(() => {
+        encolar({
+          ...reverso, cantidad: registrar ? reverso.cantidad : 0, usuario_id: usuarioId, estado: 'delta',
+          intento: grupo.intento && dudaDe(grupo.intento, grupo.intento.final),
+        });
+        diario?.quitar(r);
+      })();
     }
   }
 }
@@ -622,7 +693,9 @@ async function compensar(resultados, usuarioId, { registrar = false } = {}) {
 //   opciones.alDia: los movimientos se calcularon con la existencia que muestra esta computadora (un conteo)
 //   opciones.momento: pasaron a esa hora y se quedaron sin aplicar: van directo a la cola, que revisa si alguien
 //     contó esos productos después
-async function preparar(movimientos, { usuarioId = null, permitirSinConexion = false, alDia = false, momento = null } = {}) {
+//   opciones.enCurso: clave de la operación (un cobro, una devolución...) que anota cada cambio antes de mandarlo, por si
+//     se va la luz a la mitad (diarioDe); plan.aplicarLocal() lo borra junto con lo demás que guarde quien llama
+async function preparar(movimientos, { usuarioId = null, permitirSinConexion = false, alDia = false, momento = null, enCurso = null } = {}) {
   const movs = (movimientos || []).map(normalizarMovimiento);
   const grupos = agrupar(movs);
   if (grupos.length === 0) return { pendiente: false, aplicarLocal: () => [], revertir: async () => {} };
@@ -660,8 +733,22 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
   let aplicados = [];
   let sinRed = [];
   let motivoSinRed = null;
+  const diario = diarioDe(enCurso, usuarioId);
+  // No se terminó: se regresa lo que entró y lo que no se sabe si entró queda en duda
+  const deshacer = async () => {
+    await compensar(aplicados, usuarioId, { diario });
+    encolarReversosEnDuda(sinRed, usuarioId, diario);
+    diario?.terminar();
+  };
   if (!momento && (centralDisponible() || !permitirSinConexion)) {
-    const intentos = await enParalelo(grupos, 8, (g) => casCentral(g));
+    const mandar = diario
+      ? async (g) => {
+        const hecho = await casCentral(g, { anotar: (intento) => { g.intento = intento; diario.intento(g, intento); } });
+        diario.entro(hecho);
+        return hecho;
+      }
+      : (g) => casCentral(g);
+    const intentos = await enParalelo(grupos, 8, mandar);
     const errores = [];
     intentos.forEach((r, i) => {
       if (r.status === 'fulfilled') aplicados.push(r.value);
@@ -671,16 +758,14 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
       } else errores.push(r.reason);
     });
     if (errores.length || (sinRed.length && !permitirSinConexion)) {
-      await compensar(aplicados, usuarioId);
-      encolarReversosEnDuda(sinRed, usuarioId);
+      await deshacer();
       throw errores[0] || motivoSinRed;
     }
   } else {
     sinRed = grupos;
   }
   if (sinRed.some((g) => g.movs.some((m) => m.fijar !== null))) {
-    await compensar(aplicados, usuarioId);
-    encolarReversosEnDuda(sinRed, usuarioId);
+    await deshacer();
     throw sinConexion('Los ajustes de inventario necesitan conexión con la central');
   }
 
@@ -698,6 +783,7 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
   return {
     pendiente: sinRed.length > 0,
     aplicarLocal() {
+      diario?.terminar(); // en la misma transacción de quien llama: lo que entró ya queda guardado aquí
       const salida = [];
       for (const r of aplicados) {
         if (stmt.productoLocal.get(r.producto_id) && stmt.sucursalLocal.get(r.sucursal_id)) {
@@ -722,8 +808,9 @@ async function preparar(movimientos, { usuarioId = null, permitirSinConexion = f
       return salida;
     },
     async revertir() {
-      await compensar(aplicados, usuarioId, { registrar: movimientosSinRegistrar.length === 0 });
-      encolarReversosEnDuda(sinRed, usuarioId);
+      await compensar(aplicados, usuarioId, { registrar: movimientosSinRegistrar.length === 0, diario });
+      encolarReversosEnDuda(sinRed, usuarioId, diario);
+      diario?.terminar();
     },
   };
 }
@@ -1220,6 +1307,8 @@ module.exports = {
   conExistencias,
   preparar,
   aplicar,
+  recuperarEnCurso,
+  operacionesEnCurso,
   fijarMinimo,
   sincronizarPendientes,
   estadoSincronizacion,

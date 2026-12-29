@@ -15,7 +15,7 @@ Windows.
 
 ## 1. Instalar
 
-1. Busca el instalador **`Farmacia-Instalador-1.0.19.exe`** en la carpeta `dist-escritorio` del sistema.
+1. Busca el instalador **`Farmacia-Instalador-1.0.20.exe`** en la carpeta `dist-escritorio` del sistema.
    Como está en OneDrive, en otra computadora puedes descargarlo desde OneDrive, o pasarlo con una USB.
 2. Ábrelo. La primera vez Windows puede mostrar **"Windows protegió su PC"** (el programa no tiene
    una firma digital de pago): toca **Más información → Ejecutar de todas formas**.
@@ -172,6 +172,14 @@ conexión reinicia el sistema, así que termina primero la venta.
 > justo al entrar se escaneaba un producto y se presionaba F12, se abrían dos ventanas de apertura y después F12
 > ya no abría el cobro hasta cerrar el programa (ya no pasa), y el corte muestra desde cuándo está abierta la
 > caja con la fecha fácil de leer.
+> Versión 1.0.20: **si se va la luz (o se cierra el programa) justo mientras se cobra**, al volver a abrirlo la venta
+> que se quedó a medias se deshace sola, también lo que alcanzó a descontarse en la central, y su ticket sigue
+> abierto: si el cliente sí pagó, se cobra otra vez y queda una sola venta. Si el cobro sí alcanzó a guardarse, su
+> ticket se quita solo. Lo mismo con una devolución o una cancelación que se quedó a medias: se deshace y se hace
+> otra vez. La caja lo avisa en una franja amarilla arriba de las ventas, y al jefe le llega como alerta en el
+> registro de cambios. La base central no cambia y no hace falta subir la app del celular; para que en el celular
+> del jefe ese aviso salga con su nombre hay que publicar otra vez la función del celular (si no, sale como
+> `a_medias`). **Antes de instalarla, haz el corte en cada farmacia.**
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.
@@ -182,6 +190,16 @@ conexión reinicia el sistema, así que termina primero la venta.
   Al cobrar, su pestaña se cierra.
 - **Ventas sin cobrar:** si se cierra el programa con ventas en las pestañas, pregunta si se dejan.
   Si se dejan, aparecen igual la próxima vez que se abra (también si se fue la luz).
+- **Si se va la luz justo mientras se cobra** (o se cierra el programa a la mitad), al volver a abrirlo el programa
+  revisa ese cobro solo:
+  - Si no alcanzó a guardarse completo, se deshace (también en la central) y el ticket sigue abierto: si el cliente
+    ya pagó, se cobra otra vez.
+  - Si sí alcanzó a guardarse, el ticket se quita y el programa dice su folio (el ticket se reimprime en
+    **Ventas del día**).
+  - Una devolución o una cancelación que se quedó a medias también se deshace: se hace otra vez.
+  - Lo que pasó queda en una franja amarilla arriba de las ventas hasta que se toca **Entendido**, y al jefe le llega
+    como alerta. Lo ya cobrado nunca se pierde. Aun así conviene un **no-break** en cada caja (computadora, módem
+    e impresora): con él ni siquiera hace falta lo anterior.
 - **Después del corte** la caja queda cerrada: si llega un cliente se puede armar su venta y dejarla
   en su pestaña. Para cobrar, el programa pide abrir la caja otra vez (fondo y tipo de cambio); se
   puede cancelar si solo se quería dejar la venta. También está el botón **Abrir caja**.

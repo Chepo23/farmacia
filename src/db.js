@@ -331,6 +331,29 @@ CREATE TABLE IF NOT EXISTS operaciones_celular (
   creado TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+-- Cobros, devoluciones y cancelaciones que se están guardando. Si se va la luz (o se cierra el programa) a la mitad, al
+-- abrirlo otra vez se deshacen como si no hubieran pasado (ver src/a-medias.js)
+CREATE TABLE IF NOT EXISTS ventas_en_curso (
+  clave TEXT PRIMARY KEY,
+  tipo TEXT NOT NULL,
+  venta_id INTEGER NOT NULL,
+  creado TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- Lo que esas operaciones ya le mandaron a la central, para saber qué regresar (ver src/inventario.js).
+-- intento: se mandó y no se sabe si entró; resultado: la central contestó que sí entró; reverso: ya se estaba
+-- regresando (porque la operación falló) y no se sabe si el regreso entró.
+CREATE TABLE IF NOT EXISTS inventario_en_curso (
+  operacion TEXT NOT NULL,
+  producto_id INTEGER NOT NULL,
+  sucursal_id INTEGER NOT NULL,
+  usuario_id INTEGER,
+  intento TEXT,
+  resultado TEXT,
+  reverso TEXT,
+  PRIMARY KEY (operacion, producto_id, sucursal_id)
+);
+
 -- Registro de cambios (precios, altas, usuarios, cancelaciones, cortes, salidas de efectivo...).
 -- Con Supabase se sube a la central para que lo vea el jefe; "subido" marca lo que ya llegó.
 CREATE TABLE IF NOT EXISTS bitacora (
@@ -501,7 +524,14 @@ for (const tabla of ['ventas', 'cortes', 'abonos', 'clientes']) {
   if (agregarColumna(tabla, 'subir', 'INTEGER NOT NULL DEFAULT 1')) db.prepare(`UPDATE ${tabla} SET subir = 0`).run();
 }
 agregarColumna('ventas', 'central_id', 'INTEGER');
+// La clave con la que la caja mandó el cobro: al volver a abrir el programa se sabe qué tickets ya se cobraron
+agregarColumna('ventas', 'operacion', 'TEXT');
+// Qué se estaba haciendo con cada clave, para resolver al arrancar lo que se quedó a medias
+agregarColumna('operaciones_celular', 'ruta', 'TEXT');
+// La cotización que aparta un cobro mientras se guarda: solo se suelta si ese cobro se queda a medias
+agregarColumna('cotizaciones_por_soltar', 'en_curso', 'INTEGER NOT NULL DEFAULT 0');
 db.exec(`
+CREATE INDEX IF NOT EXISTS idx_ventas_operacion ON ventas(operacion) WHERE operacion IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ventas_subir ON ventas(subir);
 CREATE TRIGGER IF NOT EXISTS subir_venta_cambio AFTER UPDATE OF cancelada, corte_id ON ventas
 BEGIN UPDATE ventas SET subir = 1 WHERE id = NEW.id; END;

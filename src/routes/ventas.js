@@ -3,6 +3,7 @@ const db = require('../db');
 const catalogo = require('../catalogo');
 const inventario = require('../inventario');
 const cotizaciones = require('../cotizaciones');
+const aMedias = require('../a-medias');
 const { pendienteDe } = require('./prestamos');
 const bitacora = require('../bitacora');
 const { manejar, ErrorApp } = require('../central');
@@ -41,20 +42,8 @@ function saldoCliente(clienteId) {
   );
 }
 
-// Una venta que no se pudo terminar se borra como si no hubiera pasado: si cobraba un préstamo, el préstamo vuelve a
-// quedar pendiente (y se sube otra vez, para que la central tampoco lo vea cobrado)
-function borrarVenta(ventaId) {
-  db.transaction(() => {
-    const cobros = db
-      .prepare("SELECT prestamo_id, detalle_id, cantidad FROM prestamo_movimientos WHERE venta_id = ? AND tipo = 'cobro' AND anulado = 0")
-      .all(ventaId);
-    for (const c of cobros) db.prepare('UPDATE prestamo_detalle SET cobrado = MAX(0, cobrado - ?) WHERE id = ?').run(c.cantidad, c.detalle_id);
-    db.prepare("DELETE FROM prestamo_movimientos WHERE venta_id = ? AND tipo = 'cobro'").run(ventaId);
-    for (const id of new Set(cobros.map((c) => c.prestamo_id))) db.prepare('UPDATE prestamos SET subir = 1 WHERE id = ?').run(id);
-    db.prepare('DELETE FROM venta_detalle WHERE venta_id = ?').run(ventaId);
-    db.prepare('DELETE FROM ventas WHERE id = ?').run(ventaId);
-  })();
-}
+// Una venta que no se pudo terminar se borra como si no hubiera pasado (src/a-medias.js)
+const { borrarVenta } = aMedias;
 
 // renglón vendido -> { unidades, piezas, importe } que ya se devolvieron
 function devueltoDe(ventaId) {
@@ -444,13 +433,27 @@ router.post('/', manejar(async (req, res) => {
     }
   }
 
-  // La cotización se aparta antes de guardar la venta, así dos cajas no la cobran dos veces
-  const marca = cotizacion ? await conCotizacion(() => cotizaciones.apartar(cotizacion.id, req.usuario)) : null;
+  // La cotización se aparta antes de guardar la venta, así dos cajas no la cobran dos veces. Se anota antes de mandarla
+  // a la central: si se va la luz antes de que el cobro termine, al volver a abrir el programa queda otra vez por cobrar.
+  let marca = null;
+  if (cotizacion) {
+    marca = new Date().toISOString();
+    cotizaciones.anotarEnCurso(cotizacion.id, marca);
+    try {
+      await conCotizacion(() => cotizaciones.apartar(cotizacion.id, req.usuario, marca));
+    } catch (error) {
+      cotizaciones.quitarEnCurso(cotizacion.id, marca); // si no se supo si quedó apartada, ya quedó para soltarse
+      throw error;
+    }
+  }
   const notaVenta = [cotizacion ? `Cotización folio ${cotizacion.folio}${cotizacion.cliente ? ` · ${cotizacion.cliente}` : ''}` : '',
     String(nota || '').trim()].filter(Boolean).join(' · ').slice(0, 300);
 
   // 1) Se guarda la venta (así queda apartado el folio). Todavía no se sube a la central (subir = 0): si el inventario
-  // falla, se borra aquí y la central nunca la ve; se marca para subir cuando el inventario ya quedó
+  // falla, se borra aquí y la central nunca la ve; se marca para subir cuando el inventario ya quedó. Queda anotada como
+  // en curso: si se va la luz antes de terminar, al volver a abrir el programa se deshace (src/a-medias.js).
+  // operacion: la clave con que la caja mandó el cobro (al volver a abrir el programa sabe qué tickets ya se cobraron)
+  const claveCobro = typeof req.body?.operacion === 'string' ? req.body.operacion : null;
   let guardada;
   try {
     guardada = db.transaction(() => {
@@ -460,13 +463,13 @@ router.post('/', manejar(async (req, res) => {
       const id = db
         .prepare(
           `INSERT INTO ventas (folio, sucursal_id, usuario_id, cliente_id, forma_pago, total, pago, cambio,
-             pago_usd, tipo_cambio, pago_efectivo, pago_tarjeta, nota, cotizacion, impresiones, subir)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`
+             pago_usd, tipo_cambio, pago_efectivo, pago_tarjeta, nota, cotizacion, impresiones, subir, operacion)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`
         )
         .run(
           siguiente, sucursalId, req.usuario.id, forma_pago === 'credito' ? Number(cliente_id) : null,
           forma_pago, total, pagoNum, cambio, pagoUsd, tipoCambio, pagoEfectivo, pagoTarjeta, notaVenta,
-          cotizacion ? JSON.stringify({ id: cotizacion.id, folio: cotizacion.folio, marca }) : null
+          cotizacion ? JSON.stringify({ id: cotizacion.id, folio: cotizacion.folio, marca }) : null, claveCobro
         ).lastInsertRowid;
       const insDetalle = db.prepare(
         `INSERT INTO venta_detalle (venta_id, producto_id, descripcion, cantidad, precio_unitario, costo_unitario,
@@ -490,13 +493,13 @@ router.post('/', manejar(async (req, res) => {
           anotarCobro.run(r.prestamo.prestamo_id, r.prestamo.detalle_id, r.cantidad, id, req.usuario.id);
         }
       }
-      return { ventaId: id, folio: siguiente };
+      return { ventaId: id, folio: siguiente, enCurso: aMedias.empezar('cobro', id) };
     })();
   } catch (error) {
     if (cotizacion) await cotizaciones.soltar(cotizacion.id, marca);
     throw error;
   }
-  const { ventaId, folio } = guardada;
+  const { ventaId, folio, enCurso } = guardada;
 
   // 2) Se descuenta el inventario (en la central si hay internet; si no, queda en cola)
   const porProducto = new Map();
@@ -515,25 +518,29 @@ router.post('/', manejar(async (req, res) => {
   let plan;
   let existencias = [];
   try {
-    plan = await inventario.preparar(movimientos, { usuarioId: req.usuario.id, permitirSinConexion: true });
+    plan = await inventario.preparar(movimientos, { usuarioId: req.usuario.id, permitirSinConexion: true, enCurso });
   } catch (error) {
     borrarVenta(ventaId);
     if (cotizacion) await cotizaciones.soltar(cotizacion.id, marca);
+    aMedias.terminar(enCurso);
     throw error;
   }
   try {
     existencias = db.transaction(() => {
       const quedan = plan.aplicarLocal();
-      // Ya quedó: ahora sí se suben la venta y el préstamo que cobró
+      // Ya quedó: ahora sí se suben la venta y el préstamo que cobró, y la cotización se queda vendida
       db.prepare('UPDATE ventas SET subir = 1 WHERE id = ?').run(ventaId);
       db.prepare("UPDATE prestamos SET subir = 1 WHERE id IN (SELECT prestamo_id FROM prestamo_movimientos WHERE venta_id = ? AND tipo = 'cobro')")
         .run(ventaId);
+      if (cotizacion) cotizaciones.quitarEnCurso(cotizacion.id, marca);
+      aMedias.terminar(enCurso);
       return quedan;
     })();
   } catch (error) {
     borrarVenta(ventaId);
     await plan.revertir();
     if (cotizacion) await cotizaciones.soltar(cotizacion.id, marca);
+    aMedias.terminar(enCurso);
     throw error;
   }
   // Se vendió más de lo que había en el sistema: el jefe lo ve para que se cuente ese producto
@@ -603,6 +610,12 @@ router.post('/', manejar(async (req, res) => {
   });
 }));
 
+// Al abrir el programa la caja pregunta por las claves de sus tickets sin cobrar: cuáles ya se habían cobrado y qué se
+// deshizo al arrancar porque se quedó a medias (src/a-medias.js)
+router.post('/cobros', (req, res) => {
+  res.json(aMedias.revisarClaves(req.body?.claves, Number(req.usuario.sucursal_id)));
+});
+
 // Última venta de la sucursal (para reimprimir el último ticket)
 router.get('/ultima', (req, res) => {
   const venta = db
@@ -654,16 +667,26 @@ router.post('/:id/cancelar', manejar(async (req, res) => {
   const motivo = String(req.body?.motivo || '').trim().slice(0, 300);
   if (!motivo) return res.status(400).json({ error: 'Escribe el motivo de la cancelación' });
 
-  // Se marca primero para que dos clics no regresen la mercancía dos veces
-  const tomada = db
-    .prepare(
-      `UPDATE ventas SET cancelada = 1, cancelada_por = ?, cancelada_fecha = datetime('now', 'localtime'),
-         motivo_cancelacion = ?
-       WHERE id = ? AND cancelada = 0 AND corte_id IS NULL
-         AND NOT EXISTS (SELECT 1 FROM ventas dv WHERE dv.devolucion_de = ventas.id)`
-    )
-    .run(req.usuario.id, motivo, venta.id).changes;
-  if (!tomada) return res.status(400).json({ error: 'La venta ya fue cancelada o ya entró en un corte' });
+  // Se marca primero para que dos clics no regresen la mercancía dos veces. Queda anotada como en curso: si se va la luz
+  // antes de terminar, al volver a abrir el programa la venta vuelve a quedar como estaba (src/a-medias.js)
+  const enCurso = db.transaction(() => {
+    const tomada = db
+      .prepare(
+        `UPDATE ventas SET cancelada = 1, cancelada_por = ?, cancelada_fecha = datetime('now', 'localtime'),
+           motivo_cancelacion = ?
+         WHERE id = ? AND cancelada = 0 AND corte_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM ventas dv WHERE dv.devolucion_de = ventas.id)`
+      )
+      .run(req.usuario.id, motivo, venta.id).changes;
+    return tomada ? aMedias.empezar('cancelacion', venta.id) : null;
+  })();
+  if (!enCurso) return res.status(400).json({ error: 'La venta ya fue cancelada o ya entró en un corte' });
+  // No se pudo: la venta vuelve a quedar como estaba y deja de estar en curso, en un solo paso
+  const desCancelar = () => db.transaction(() => {
+    db.prepare("UPDATE ventas SET cancelada = 0, cancelada_por = NULL, cancelada_fecha = NULL, motivo_cancelacion = '' WHERE id = ?")
+      .run(venta.id);
+    aMedias.terminar(enCurso);
+  })();
 
   const partidas = db
     .prepare(
@@ -673,8 +696,11 @@ router.post('/:id/cancelar', manejar(async (req, res) => {
        GROUP BY d.producto_id`
     )
     .all(venta.id);
+  const deUnPrestamo = db.prepare('SELECT cantidad, prestamo_detalle_id FROM venta_detalle WHERE venta_id = ? AND prestamo_detalle_id IS NOT NULL').all(venta.id);
+  const cotizacion = venta.cotizacion ? JSON.parse(venta.cotizacion) : null;
+  let plan;
   try {
-    await inventario.aplicar(
+    plan = await inventario.preparar(
       partidas.map((p) => ({
         producto_id: p.producto_id,
         sucursal_id: venta.sucursal_id,
@@ -682,17 +708,15 @@ router.post('/:id/cancelar', manejar(async (req, res) => {
         cantidad: p.cantidad,
         nota: `Cancelación de la venta folio ${venta.folio}`,
       })),
-      { usuarioId: req.usuario.id, permitirSinConexion: true }
+      { usuarioId: req.usuario.id, permitirSinConexion: true, enCurso }
     );
   } catch (error) {
-    db.prepare(
-      "UPDATE ventas SET cancelada = 0, cancelada_por = NULL, cancelada_fecha = NULL, motivo_cancelacion = '' WHERE id = ?"
-    ).run(venta.id);
+    desCancelar();
     throw error;
   }
-  const deUnPrestamo = db.prepare('SELECT cantidad, prestamo_detalle_id FROM venta_detalle WHERE venta_id = ? AND prestamo_detalle_id IS NOT NULL').all(venta.id);
-  if (deUnPrestamo.length) {
+  try {
     db.transaction(() => {
+      plan.aplicarLocal();
       for (const l of deUnPrestamo) {
         db.prepare('UPDATE prestamo_detalle SET cobrado = MAX(0, cobrado - ?) WHERE id = ?').run(l.cantidad, l.prestamo_detalle_id);
         db.prepare("UPDATE prestamo_movimientos SET anulado = 1 WHERE venta_id = ? AND detalle_id = ? AND tipo = 'cobro'").run(venta.id, l.prestamo_detalle_id);
@@ -703,9 +727,15 @@ router.post('/:id/cancelar', manejar(async (req, res) => {
              (SELECT p.cliente_id FROM prestamos p JOIN prestamo_detalle d ON d.prestamo_id = p.id WHERE d.id = ?)`
         ).run(l.prestamo_detalle_id);
       }
+      // La cotización vuelve a quedar por cobrar (sin internet, en cuanto vuelva)
+      if (cotizacion) cotizaciones.anotarPorSoltar(cotizacion.id, cotizacion.marca);
+      aMedias.terminar(enCurso);
     })();
+  } catch (error) {
+    await plan.revertir();
+    desCancelar();
+    throw error;
   }
-  const cotizacion = venta.cotizacion ? JSON.parse(venta.cotizacion) : null;
   const disponible = cotizacion && await cotizaciones.soltar(cotizacion.id, cotizacion.marca);
   bitacora.registrar({
     usuario: req.usuario, sucursal_id: venta.sucursal_id, tipo: 'venta_cancelada',
@@ -799,7 +829,8 @@ router.post('/:id/devolver', manejar(async (req, res) => {
       insertar.run(id, r.d.producto_id, r.d.descripcion, -r.piezas, r.d.precio_unitario, r.d.costo_unitario, -r.importe,
         r.entra ? 1 : 0, r.d.precio_unitario, r.d.cajas ? -r.cantidad : null, r.d.id);
     }
-    return { id: Number(id), folio, total, renglones };
+    // Como el cobro: si se va la luz antes de terminar, al volver a abrir el programa se deshace (src/a-medias.js)
+    return { id: Number(id), folio, total, renglones, enCurso: aMedias.empezar('devolucion', id) };
   })();
 
   const entradas = new Map();
@@ -809,14 +840,27 @@ router.post('/:id/devolver', manejar(async (req, res) => {
     const m = { producto_id: productoId, sucursal_id: sucursalId, cantidad, validar: false };
     return [{ ...m, tipo: 'entrada', nota }, ...(alAnaquel ? [] : [{ ...m, tipo: 'salida', nota: `${nota}: no se puede volver a vender` }])];
   });
+  let plan;
   try {
-    await inventario.aplicar(movimientos, { usuarioId: req.usuario.id, permitirSinConexion: true });
+    plan = await inventario.preparar(movimientos, { usuarioId: req.usuario.id, permitirSinConexion: true, enCurso: hecha.enCurso });
   } catch (error) {
     borrarVenta(hecha.id);
+    aMedias.terminar(hecha.enCurso);
     throw error;
   }
-  // Como la venta: se sube hasta que el inventario quedó
-  db.prepare('UPDATE ventas SET subir = 1 WHERE id = ?').run(hecha.id);
+  try {
+    db.transaction(() => {
+      plan.aplicarLocal();
+      // Como la venta: se sube hasta que el inventario quedó
+      db.prepare('UPDATE ventas SET subir = 1 WHERE id = ?').run(hecha.id);
+      aMedias.terminar(hecha.enCurso);
+    })();
+  } catch (error) {
+    borrarVenta(hecha.id);
+    await plan.revertir();
+    aMedias.terminar(hecha.enCurso);
+    throw error;
+  }
 
   const saldo = aCredito ? saldoCliente(venta.cliente_id) : null;
   bitacora.registrar({

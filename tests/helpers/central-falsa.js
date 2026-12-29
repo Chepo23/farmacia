@@ -13,6 +13,9 @@
  *   central.simularFalla({ status, cuerpo, tipo } | null, (metodo, ruta, cuerpo) => true) -> contesta ese error (mantenimiento,
  *                             límite del plan...) a todo, o solo a lo que diga la segunda función
  *   central.perderRespuesta((metodo, ruta, cuerpo) => true | null) -> hace lo que se le pide, pero la respuesta no llega
+ *   await central.retener((metodo, ruta, cuerpo) => true, { hacer }) -> la siguiente petición así se queda sin respuesta (con
+ *                             hacer: true la central sí la guarda); la promesa se cumple cuando llega: es el momento de
+ *                             apagar la computadora que la mandó, como si se fuera la luz
  *   const puerta = await central.otraPuerta() -> { url, simularCaida(true|false) }: para dejar sin internet a una sola
  *                             computadora mientras las demás y los celulares siguen entrando
  *   central.adelantarReloj(ms) -> la hora que dice en sus respuestas (como si el reloj de las computadoras estuviera mal)
@@ -503,6 +506,7 @@ function iniciarCentralFalsa({ dbPath = null, rpc: rpcPropias = {}, sinTablas = 
   let falla = null;
   let fallaEn = null;
   let perder = null;
+  let retenida = null;
   let adelanto = 0;
   const sockets = new Set();
   const puertas = [];
@@ -699,6 +703,13 @@ function iniciarCentralFalsa({ dbPath = null, rpc: rpcPropias = {}, sinTablas = 
         res.end(typeof falla.cuerpo === 'string' ? falla.cuerpo : JSON.stringify(falla.cuerpo || {}));
         return;
       }
+      if (retenida && retenida.filtro(req.method, decodeURIComponent(req.url), cuerpo)) {
+        const { hacer, avisar } = retenida;
+        retenida = null;
+        if (hacer) atender(req, { writeHead() {}, end() {} }, cuerpo);
+        avisar({ metodo: req.method, ruta: decodeURIComponent(req.url), cuerpo });
+        return; // nunca contesta: la computadora que la mandó se apaga en este momento
+      }
       if (perder && perder(req.method, decodeURIComponent(req.url), cuerpo)) {
         atender(req, { writeHead() {}, end() {} }, cuerpo);
         req.socket.destroy(); // se hizo, pero quien lo pidió nunca lo supo
@@ -750,6 +761,9 @@ function iniciarCentralFalsa({ dbPath = null, rpc: rpcPropias = {}, sinTablas = 
           fallaEn = cuales;
         },
         perderRespuesta(filtro) { perder = filtro || null; },
+        retener(filtro, { hacer = false } = {}) {
+          return new Promise((avisar) => { retenida = { filtro, hacer, avisar }; });
+        },
         adelantarReloj(ms) { adelanto = Number(ms) || 0; },
         otraPuerta,
         async cerrar() {

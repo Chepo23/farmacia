@@ -622,6 +622,9 @@ button { cursor: pointer; }
 .pestana-nueva .icono { width: 16px; height: 16px; }
 .pestana-nueva small { color: var(--text-faint); font-weight: 700; font-size: 11px; }
 .franja-caja { margin-bottom: 0; }
+.franja-recuperado > div { flex: 1 1 320px; }
+.franja-recuperado ul { margin: 6px 0 0; padding-left: 20px; font-weight: 600; }
+.franja-recuperado li + li { margin-top: 4px; }
 /* Formas de pago con ícono (cobro) */
 .formas-pago { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 4px 0 2px; }
 .forma-pago {

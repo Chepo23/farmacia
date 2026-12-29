@@ -125,6 +125,9 @@ leen y mueven existencias con el mismo módulo, `src/inventario.js`.
 - Las ventas, clientes, abonos y cortes de cada farmacia se guardan en su propia computadora (para
   vender sin internet) y se suben solos a la central unos segundos después, para que el jefe vea todas
   las farmacias.
+- **Si se va la luz a la mitad de un cobro**, de una devolución o de una cancelación, al volver a abrir el programa
+  se deshace sola, también lo que alcanzó a cambiar en la central, y la caja avisa qué pasó con cada ticket
+  (`src/a-medias.js`). Lo ya guardado no se pierde: la base de cada computadora escribe al disco en cada cobro.
 
 La estructura de la central está en `supabase/schema.sql` (ver `supabase/setup-steps.md`).
 
@@ -138,6 +141,8 @@ La estructura de la central está en `supabase/schema.sql` (ver `supabase/setup-
   por un corte de internet.
 - `src/altas.js`, `src/operaciones.js` — que nada se guarde dos veces si la respuesta se pierde: lo nuevo en la central, y
   lo que mandan los celulares.
+- `src/a-medias.js` — cobros, devoluciones y cancelaciones que se quedaron a medias (se fue la luz o se cerró el programa):
+  se deshacen al arrancar, y la caja pregunta por las claves de sus tickets para saber cuáles ya se cobraron.
 - `src/subir-ventas.js` — sube ventas, cortes, clientes y abonos de esta computadora a la central.
 - `src/respaldos.js`, `src/copia-central.js` — respaldo diario de esta computadora y copia diaria de la
   central (`scripts/restaurar-central.js` la compara con la central y la repone).

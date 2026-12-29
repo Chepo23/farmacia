@@ -19,6 +19,9 @@ function ticketNuevo() {
     clienteSugerido: null, // al cobrar un préstamo, el cliente ya sale elegido para el crédito
     // Cotización cargada desde "Cotizaciones": { id, folio, cliente, vigente, vigente_hasta, precios: Map(producto -> { precio, cantidad }) }
     cotizacion: null,
+    // Clave de su cobro: se guarda con el ticket desde que se abre, así al volver a abrir el programa después de un
+    // apagón se sabe si ese cobro alcanzó a guardarse (revisarCobros)
+    operacion: claveDeCobro(),
   };
 }
 
@@ -279,6 +282,7 @@ function claveDeCobro() {
   if (window.crypto?.randomUUID) return window.crypto.randomUUID();
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
+const esClaveCobro = (texto) => /^[\w-]{16,64}$/.test(String(texto || ''));
 
 // La venta de la pestaña se cobró o se canceló: si hay más tickets se cierra; si no, queda vacío
 function terminarTicketActual() {
@@ -359,6 +363,8 @@ function guardarTickets() {
       actual: Tickets.actual,
       lista: Tickets.lista.map((t) => ({ ...t, cotizacion: t.cotizacion ? { ...t.cotizacion, precios: [...t.cotizacion.precios] } : null })),
     }));
+    // En el programa de escritorio se escribe al disco luego luego: si no, tarda unos segundos y un apagón se lo lleva
+    window.farmaciaEscritorio?.guardarVentasAbiertas?.();
   } catch { /* sin almacenamiento: las ventas abiertas solo duran mientras el programa esté abierto */ }
 }
 
@@ -395,11 +401,53 @@ async function ponerAlDia(tickets) {
   return quitados;
 }
 
+// Al abrir el programa: qué pasó con los cobros que se quedaron a medias la vez pasada (se fue la luz o se cerró el
+// programa mientras se cobraba). Si sí se guardó, esa venta ya no está por cobrar; si se deshizo, sigue abierta y se
+// cobra con otra clave (src/a-medias.js). Si el servidor no contesta todo sigue igual: al cobrar se revisa con su clave.
+async function revisarCobros(tickets) {
+  let revision;
+  try {
+    revision = await api('/api/ventas/cobros', { method: 'POST', body: { claves: tickets.map((t) => t.operacion) } });
+  } catch {
+    return { tickets, avisos: [] };
+  }
+  const avisos = [];
+  const cobradas = new Map((revision.cobradas || []).map((c) => [c.clave, c]));
+  const deshechas = new Map((revision.deshechas || []).map((d) => [d.clave, d]));
+  const quedan = tickets.filter((t) => {
+    const venta = cobradas.get(t.operacion);
+    if (venta) {
+      avisos.push(`${nombreTicket(t)} sí se cobró antes de que se cerrara el programa (folio ${venta.folio}, ${dinero(venta.total)}): `
+        + 'ya no está por cobrar. Si el cliente no se llevó su ticket, reimprímelo en «Ventas del día».');
+    }
+    return !venta;
+  });
+  for (const t of quedan.filter((x) => deshechas.has(x.operacion))) {
+    avisos.push(`El cobro de ${nombreTicket(t)} (${dinero(deshechas.get(t.operacion).total)}) no alcanzó a guardarse cuando se cerró el `
+      + 'programa y se deshizo: la venta sigue abierta. Revisa que esté completa; si el cliente ya pagó, cóbrala otra vez.');
+    t.operacion = claveDeCobro(); // con la de antes ya no se puede cobrar
+  }
+  for (const o of revision.otras || []) avisos.push(o.texto);
+  return { tickets: quedan, avisos };
+}
+
+// Lo que pasó con los cobros de la vez pasada se queda a la vista hasta que el cajero lo ve
+function avisarRecuperado(avisos) {
+  if (!avisos.length) return;
+  document.getElementById('lista-recuperado').replaceChildren(...avisos.map((texto) => Object.assign(document.createElement('li'), { textContent: texto })));
+  document.getElementById('franja-recuperado').hidden = false;
+  aviso(avisos.length === 1 ? avisos[0] : `Revisa lo que se quedó a medias la vez pasada (${avisos.length} avisos, arriba de las ventas)`, 'error', 10000);
+}
+document.getElementById('boton-recuperado-visto').addEventListener('click', () => {
+  document.getElementById('franja-recuperado').hidden = true;
+  entradaCodigo.focus();
+});
+
 // Al entrar: recupera las ventas que se dejaron sin cobrar, con los precios y existencias de hoy
 async function restaurarTickets() {
   let guardado = null;
   try { guardado = JSON.parse(localStorage.getItem(claveTickets()) || 'null'); } catch { guardado = null; }
-  const recuperados = (guardado && Array.isArray(guardado.lista) ? guardado.lista : [])
+  const leidos = (guardado && Array.isArray(guardado.lista) ? guardado.lista : [])
     .filter((t) => t && Array.isArray(t.carrito))
     .map((t) => ({
       ...ticketNuevo(),
@@ -410,9 +458,13 @@ async function restaurarTickets() {
         .map((r) => (t.mayoreo && suelto(r) ? { ...r, mayoreo: true } : r)),
       clienteSugerido: Number(t.clienteSugerido) || null,
       cotizacion: t.cotizacion ? { ...t.cotizacion, precios: new Map(t.cotizacion.precios || []) } : null,
+      operacion: esClaveCobro(t.operacion) ? t.operacion : claveDeCobro(),
     }))
     .filter((t) => !ticketVacio(t));
+  // Se pregunta aunque no haya ventas guardadas: también avisa de devoluciones y cancelaciones que se deshicieron
+  const { tickets: recuperados, avisos } = await revisarCobros(leidos);
   ticketsListos = true;
+  avisarRecuperado(avisos);
   if (!recuperados.length) {
     pintarVenta();
     return;
@@ -1775,7 +1827,10 @@ async function prepararCobro(elegido) {
     estado.textContent = 'Cobrando… espera a que termine.';
     estado.hidden = false;
     const ticketCobrado = Venta;
-    if (!ticketCobrado.operacion) ticketCobrado.operacion = claveDeCobro();
+    if (!esClaveCobro(ticketCobrado.operacion)) {
+      ticketCobrado.operacion = claveDeCobro();
+      guardarTickets(); // la clave queda guardada antes de cobrar, por si se va la luz mientras tanto
+    }
     let precioNuevo = null; // { mensaje, total }
     let sinExistencia = null;
     try {
@@ -1807,7 +1862,7 @@ async function prepararCobro(elegido) {
       terminarTicket(ticketCobrado);
       if (respuesta.cotizacion) revisarCotizaciones();
       if (imprimir) await imprimirTicket(respuesta.ventaId, false);
-      mostrarVentaTerminada(respuesta);
+      mostrarVentaTerminada(respuesta); // repetida: ya se había guardado, y la ventana lo dice
       if (respuesta.inventarioPendiente) revisarSincronizacion(); // el aviso de la barra cambia al momento
     } catch (err) {
       errorEl.textContent = err.message;
@@ -1818,6 +1873,12 @@ async function prepararCobro(elegido) {
         campo.select();
       }
       if (err.codigo === 'SIN_EXISTENCIA' && err.datos.producto_id) sinExistencia = err.datos;
+      if (err.codigo === 'ANULADA') {
+        // Ese cobro se deshizo al volver a abrir el programa (se cerró mientras se cobraba): va con otra clave
+        ticketCobrado.operacion = claveDeCobro();
+        guardarTickets();
+        errorEl.textContent = 'Este cobro no se terminó de guardar cuando se cerró el programa y se deshizo. Vuelve a cobrar.';
+      }
       if (err.codigo === 'PRECIO_CAMBIO') {
         precioNuevo = { mensaje: await ponerPreciosDeHoy(err.datos, total), total: err.datos.total };
         errorEl.textContent = precioNuevo.mensaje;
@@ -1900,9 +1961,10 @@ async function prepararCobro(elegido) {
   });
 }
 
-function mostrarVentaTerminada({ folio, cambio, inventarioPendiente, avisoSincronizacion, cotizacion }) {
+function mostrarVentaTerminada({ folio, cambio, inventarioPendiente, avisoSincronizacion, cotizacion, repetida }) {
   const modal = abrirModal(`
     <h3>Venta realizada — Folio ${folio}</h3>
+    ${repetida ? '<div class="franja-aviso info">Esta venta ya se había cobrado antes (no llegó la respuesta o se cerró el programa a la mitad): quedó registrada una sola vez.</div>' : ''}
     ${cotizacion ? `<div class="franja-aviso info">Se cobró la cotización folio ${cotizacion.folio}${cotizacion.vigente ? ' con sus precios' : ' (vencida: con los precios de hoy)'}.</div>` : ''}
     <div>CAMBIO:</div>
     <div class="cambio-grande">${dinero(cambio)}</div>

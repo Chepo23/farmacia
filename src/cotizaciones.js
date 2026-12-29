@@ -411,9 +411,8 @@ async function paraVenta(id, usuario) {
 }
 
 // enviada -> vendida (antes de guardar la venta). Regresa la marca del apartado: la hora exacta en que se hizo. Con
-// ella se suelta ese y no el de otra caja.
-async function apartar(id, usuario) {
-  const marca = new Date().toISOString();
+// ella se suelta ese y no el de otra caja. Quien cobra la anota antes (anotarEnCurso) por si se va la luz a la mitad.
+async function apartar(id, usuario, marca = new Date().toISOString()) {
   let hecho;
   try {
     hecho = await cambiarEstado(id, {
@@ -432,8 +431,18 @@ async function confirmarVenta(id, marca, folioVenta) {
   await cambiarEstado(id, { vendida_folio: Number(folioVenta) }, 'vendida', { marca });
 }
 
+// Si ya estaba anotada por un cobro en curso, ahora sí se suelta
 const anotarPorSoltar = (id, marca) => db
-  .prepare('INSERT OR IGNORE INTO cotizaciones_por_soltar (cotizacion_id, marca) VALUES (?, ?)').run(Number(id), marca);
+  .prepare(`INSERT INTO cotizaciones_por_soltar (cotizacion_id, marca) VALUES (?, ?)
+    ON CONFLICT (cotizacion_id, marca) DO UPDATE SET en_curso = 0`).run(Number(id), marca);
+
+// Un cobro que la aparta la anota antes de mandar nada a la central, sin soltarla todavía: si el programa se cierra antes
+// de que el cobro termine, al abrirlo otra vez se suelta (soltarLasEnCurso). Al terminar el cobro se quita.
+const anotarEnCurso = (id, marca) => db
+  .prepare('INSERT OR IGNORE INTO cotizaciones_por_soltar (cotizacion_id, marca, en_curso) VALUES (?, ?, 1)').run(Number(id), marca);
+const quitarEnCurso = (id, marca) => db
+  .prepare('DELETE FROM cotizaciones_por_soltar WHERE cotizacion_id = ? AND marca = ? AND en_curso = 1').run(Number(id), marca);
+const soltarLasEnCurso = () => db.prepare('UPDATE cotizaciones_por_soltar SET en_curso = 0 WHERE en_curso = 1').run().changes;
 
 // La venta no se guardó o se canceló: la cotización vuelve a quedar por cobrar. false si se hará después, cuando
 // vuelva la conexión.
@@ -445,7 +454,7 @@ async function soltar(id, marca) {
 
 // La caja pregunta cada minuto cuántas cotizaciones hay por cobrar: ahí se suelta lo que haya quedado de antes
 async function soltarPendientes() {
-  const lista = db.prepare('SELECT cotizacion_id, marca FROM cotizaciones_por_soltar').all();
+  const lista = db.prepare('SELECT cotizacion_id, marca FROM cotizaciones_por_soltar WHERE en_curso = 0').all();
   for (const { cotizacion_id: id, marca } of lista) {
     if (modoCentral() && !centralDisponible()) return;
     try {
@@ -471,4 +480,8 @@ module.exports = {
   apartar,
   confirmarVenta,
   soltar,
+  anotarPorSoltar,
+  anotarEnCurso,
+  quitarEnCurso,
+  soltarLasEnCurso,
 };

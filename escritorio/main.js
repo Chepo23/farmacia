@@ -443,8 +443,31 @@ function elegirRuta(opciones) {
   return dialog.showOpenDialog(ventanaConfig || undefined, opciones);
 }
 
+// Las ventas sin cobrar viven en el almacenamiento de la ventana (localStorage), que Chromium escribe al disco unos
+// segundos después: si se iba la luz en ese rato se perdía lo último (o todo, la primera vez). La pantalla avisa cada
+// vez que las guarda y aquí se escriben luego luego, a lo más una vez cada cuarto de segundo.
+let almacenamientoReciente = null;
+let almacenamientoPendiente = false;
+function guardarAlmacenamiento() {
+  if (almacenamientoReciente) {
+    almacenamientoPendiente = true;
+    return;
+  }
+  try {
+    session.defaultSession.flushStorageData();
+  } catch { /* el programa ya se está cerrando */ }
+  almacenamientoReciente = setTimeout(() => {
+    almacenamientoReciente = null;
+    if (almacenamientoPendiente) {
+      almacenamientoPendiente = false;
+      guardarAlmacenamiento();
+    }
+  }, 250);
+}
+
 function registrarIpc() {
   ipcMain.on('app:version', (evento) => { evento.returnValue = app.getVersion(); });
+  ipcMain.on('almacenamiento:guardar', (evento) => { if (desdeElSistema(evento)) guardarAlmacenamiento(); });
   ipcMain.on('impresion:config', (evento) => { evento.returnValue = datosDeImpresion(); });
 
   ipcMain.handle('imprimir', (evento, opciones) => {

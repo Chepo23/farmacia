@@ -64,6 +64,14 @@ process.on('unhandledRejection', (error) => {
   console.error('Error no controlado:', error);
 });
 
+// Lo que se quedó a medias la vez pasada (se fue la luz o se cerró el programa mientras se cobraba): se deshace antes de
+// atender a nadie
+try {
+  require('./src/a-medias').recuperar();
+} catch (error) {
+  console.error('No se pudo revisar lo que se quedó a medias:', error.message);
+}
+
 const PORT = process.env.PORT || 3000;
 // HOST=127.0.0.1: solo esta computadora (el programa de escritorio lo usa así salvo que se permita la red)
 const HOST = process.env.HOST || undefined;

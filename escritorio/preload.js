@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('farmaciaEscritorio', {
   imprimir: (opciones) => ipcRenderer.invoke('imprimir', opciones),
   abrirConfiguracion: () => ipcRenderer.invoke('config:abrir'),
   cerrarPrograma: () => ipcRenderer.invoke('ventana:cerrar'),
+  // Las ventas sin cobrar se acaban de guardar: que se escriban al disco ya (por si se va la luz)
+  guardarVentasAbiertas: () => ipcRenderer.send('almacenamiento:guardar'),
   abrirCarpetaRespaldos: () => ipcRenderer.invoke('respaldos:abrir'),
   buscarActualizaciones: () => ipcRenderer.invoke('actualizar:buscar'),
   // Solo para las pantallas propias del programa (configuración y error)
