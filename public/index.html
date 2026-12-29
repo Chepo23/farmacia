@@ -530,7 +530,7 @@
       <div class="acciones sup-mas"><button id="sup-mov-mas" class="boton" type="button" hidden>Cargar más</button></div>
     </div>
 
-    <!-- Inventarios (mañana y tarde): avance, exactitud, diferencias por autorizar y la lista de cada farmacia -->
+    <!-- Inventarios (uno por semana): avance, exactitud, diferencias por autorizar y la lista de cada farmacia -->
     <div id="sup-conteos" class="vista-sup" hidden>
       <div class="zona-sup-conteos">
         <div class="tarjeta">
@@ -539,8 +539,8 @@
             <tbody id="sup-conteos-cuerpo"></tbody></table></div>
           <div class="solo-jefe sup-config-caja" hidden>
             <h4>Lista del inventario</h4>
-            <p class="texto-suave">Cada día la farmacia cuenta su lista <b>dos veces</b> (turno de la mañana y de la tarde) con el celular,
-              sin ver lo que dice el sistema. Los cambios se ven desde el siguiente turno.</p>
+            <p class="texto-suave">Cada semana la farmacia cuenta su lista <b>una vez</b> con el celular, el día que pueda (de lunes a domingo),
+              sin ver lo que dice el sistema. Si no la terminan, el domingo a medianoche se cierra sola con lo que se contó.</p>
             <div id="sup-lista" class="sup-lista"></div>
           </div>
         </div>
@@ -638,7 +638,7 @@
       </div>
     </div>
 
-    <!-- Revisión semanal del inventario (solo el jefe): como la hoja de Excel de antes -->
+    <!-- Revisión semanal del inventario (solo el jefe): como la hoja de Excel de antes, con la semana y las 3 anteriores -->
     <div id="sup-semana" class="vista-sup" hidden>
       <div class="acciones sup-filtros">
         <select id="sup-sem-sucursal" class="entrada" aria-label="Sucursal"></select>

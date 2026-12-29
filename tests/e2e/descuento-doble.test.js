@@ -238,7 +238,6 @@ test('dos computadoras de la misma sucursal pierden la respuesta del mismo produ
 test('alguien cuenta el producto mientras la caja está sin internet', async (t) => {
   const n = await sucursalNorte(t);
   n.db.prepare('INSERT INTO conteo_lista (sucursal_id, producto_id) VALUES (2, 1)').run();
-  n.db.prepare("INSERT INTO conteo_config (sucursal_id, hora_tarde) VALUES (2, '23:59')").run();
   const existencia = (piezas) => n.db.prepare('UPDATE inventario SET existencia = ? WHERE producto_id = 1 AND sucursal_id = 2').run(piezas);
   // Cada caso empieza con 20 piezas, sin conteos y sin historial
   const empezar = async () => {

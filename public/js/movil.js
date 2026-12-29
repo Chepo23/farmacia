@@ -1,7 +1,7 @@
 // Inventario desde el celular: consultar precio, existencias y últimos movimientos; recibir
-// mercancía, contar (el inventario del día y conteos libres) y revisar los apoyos que llegan. El
+// mercancía, contar (el inventario de la semana y conteos libres) y revisar los apoyos que llegan. El
 // administrador de la central consulta y arma cotizaciones que manda a una sucursal para que ahí se
-// cobren; el jefe además tiene Inicio, Movimientos y Más (movil-jefe.js). El inventario del día
+// cobren; el jefe además tiene Inicio, Movimientos y Más (movil-jefe.js). El inventario de la semana
 // está en movil-conteo.js. Usa los mismos permisos y el mismo inventario que la computadora.
 //
 // Funciona de dos maneras:
@@ -2353,7 +2353,7 @@ async function iniciar() {
     setInterval(revisarSincronizacion, 30000);
     // Aviso de apoyos que van llegando
     if (!esJefe()) setInterval(() => { if (!M.revision) cargarApoyos({ silencioso: true }); }, 120000);
-    // Aviso de los inventarios del día que falta autorizar
+    // Aviso de los inventarios que falta autorizar (los que no se pudieron ajustar solos)
     if (esJefe()) setInterval(revisarPorAutorizar, 300000);
   }
 }

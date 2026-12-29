@@ -290,15 +290,16 @@ create table if not exists public.bitacora (
 create index if not exists idx_bitacora_fecha on public.bitacora (fecha desc);
 create index if not exists idx_bitacora_sucursal on public.bitacora (sucursal_id, fecha desc);
 
--- Inventario: cada farmacia cuenta en el turno de la mañana y en el de la tarde los productos de su
--- lista (la arma el jefe), con el celular y sin ver lo que dice el sistema; el jefe autoriza las
--- diferencias. Aparte, el jefe puede empezar un inventario completo (turno 'completo': todo o un
--- departamento) que queda abierto hasta que se termina. 'dia' = la lista automática anterior.
+-- Inventario: cada farmacia cuenta una vez por semana (de lunes a domingo, el día que pueda) los productos
+-- de su lista (la arma el jefe), con el celular y sin ver lo que dice el sistema; al terminar, la existencia
+-- queda en lo que se contó (turno 'semana', fecha = el lunes de esa semana). Aparte, el jefe puede empezar un
+-- inventario completo (turno 'completo': todo o un departamento) que queda abierto hasta que se termina.
+-- 'dia', 'manana' y 'tarde' son de antes (la lista automática y los dos turnos al día).
 create table if not exists public.conteos (
   id bigserial primary key,
   sucursal_id bigint not null references public.sucursales(id),
   fecha date not null,
-  turno text not null default 'dia' check (turno in ('dia', 'manana', 'tarde', 'completo')),
+  turno text not null default 'dia' check (turno in ('dia', 'manana', 'tarde', 'completo', 'semana')),
   departamento text not null default '',
   estado text not null default 'abierto' check (estado in ('abierto', 'por_autorizar', 'cerrado', 'cancelado')),
   productos integer not null default 0,
@@ -315,15 +316,13 @@ create table if not exists public.conteos (
 -- Centrales que ya tenían la tabla (antes había un solo conteo al día por sucursal)
 alter table public.conteos add column if not exists turno text not null default 'dia';
 alter table public.conteos add column if not exists departamento text not null default '';
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'conteos_turno_check') then
-    alter table public.conteos add constraint conteos_turno_check check (turno in ('dia', 'manana', 'tarde', 'completo'));
-  end if;
-end $$;
+-- Las centrales de antes no aceptaban el inventario de la semana: la regla se vuelve a poner con 'semana'
+alter table public.conteos drop constraint if exists conteos_turno_check;
+alter table public.conteos add constraint conteos_turno_check check (turno in ('dia', 'manana', 'tarde', 'completo', 'semana'));
 alter table public.conteos drop constraint if exists conteos_sucursal_id_fecha_key;
--- Un conteo por turno al día en cada sucursal; inventarios completos, los que hagan falta
-create unique index if not exists conteos_turno_unico on public.conteos (sucursal_id, fecha, turno) where turno in ('dia', 'manana', 'tarde');
+-- Un inventario por semana en cada sucursal (y uno por turno en los de antes); inventarios completos, los que hagan falta
+drop index if exists public.conteos_turno_unico;
+create unique index conteos_turno_unico on public.conteos (sucursal_id, fecha, turno) where turno in ('dia', 'manana', 'tarde', 'semana');
 create index if not exists idx_conteos_estado on public.conteos (estado, fecha);
 create index if not exists idx_conteos_turno on public.conteos (sucursal_id, turno, estado);
 
@@ -364,8 +363,8 @@ create table if not exists public.conteo_ultimos (
   primary key (sucursal_id, producto_id)
 );
 
--- A qué hora empieza el turno de la tarde del inventario en cada sucursal (sin fila: 14:00).
--- productos_por_dia era de la lista automática anterior; ya no se usa.
+-- Ya no se usa: hora_tarde era la hora en que empezaba el turno de la tarde cuando se contaba dos veces al
+-- día, y productos_por_dia era de la lista automática anterior. Se deja para no perder lo que tenía.
 create table if not exists public.conteo_config (
   sucursal_id bigint primary key references public.sucursales(id) on delete cascade,
   productos_por_dia integer not null default 40 check (productos_por_dia between 5 and 500),
@@ -374,7 +373,7 @@ create table if not exists public.conteo_config (
 );
 alter table public.conteo_config add column if not exists hora_tarde text not null default '14:00';
 
--- La lista del inventario de cada farmacia: los productos que se cuentan en cada turno (la arma el jefe)
+-- La lista del inventario de cada farmacia: los productos que se cuentan cada semana (la arma el jefe)
 create table if not exists public.conteo_lista (
   sucursal_id bigint not null references public.sucursales(id) on delete cascade,
   producto_id bigint not null references public.productos(id) on delete cascade,

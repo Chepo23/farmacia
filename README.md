@@ -95,9 +95,10 @@ Usuario inicial: **admin** / contraseña: **admin**
 - **Jefe** (cuenta de jefe en la central) — ve todas las farmacias desde su celular o desde la
   computadora: lo vendido hoy y la utilidad de cada una, reportes, cortes (para verlos y reimprimirlos),
   créditos de clientes, **Movimientos** de inventario, **registro de cambios** (quién cambió qué) e
-  **inventario**: la lista que él arma para cada farmacia se cuenta a ciegas en la mañana y en la
-  tarde (la existencia se ajusta al terminar), y él lo revisa cada semana en la **Revisión semanal**
-  (como la hoja de Excel; cada turno se abre para ver su detalle). En **Recomendaciones** ve qué pedir
+  **inventario**: la lista que él arma para cada farmacia se cuenta a ciegas **una vez por semana**,
+  cualquier día de lunes a domingo (la existencia se ajusta al terminar; si no se termina, el domingo se
+  cierra solo), y él lo revisa en la **Revisión semanal** (como la hoja de Excel: la semana y las 3
+  anteriores en columnas; cada semana se abre para ver su detalle). En **Recomendaciones** ve qué pedir
   (sin pedir de más después de un pico), lo más vendido, lo que sube o baja, lo que no se mueve y lo de
   temporada, con el historial de Eleventa de cada farmacia. En **Gastos** ve lo que gasta cada farmacia,
   en qué se gasta más y **lo que queda cada mes** (la utilidad de las ventas menos los gastos), y puede

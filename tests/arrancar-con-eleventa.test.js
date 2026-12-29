@@ -68,9 +68,9 @@ function exportaciones() {
     ...Array.from({ length: 14 }, (_, k) => producto(`C-APOYO-${k + 1}`, `PRODUCTO DE APOYO ${k + 1}`, 1, 2)),
   ].join('\r\n');
   return [
-    { nombre: 'Nuevo León', archivo: 'nl.fdb', sucursal_id: 1, central: true, rfc: 'RIMA840116U87', hora_tarde: '16:00', exportado: { productosTexto: productosNL, historialTexto: texto(nl), departamentosTexto: DEPTOS } },
-    { nombre: 'Jazmín', archivo: 'jazmin.fdb', sucursal_id: 17, direccion: 'Calle Tres 30', telefono: '6530000001', rfc: 'XAXX010101000', hora_tarde: '13:00', exportado: { productosTexto: productosSuc, historialTexto: texto(jazmin), departamentosTexto: DEPTOS } },
-    { nombre: 'Libertad', archivo: 'libertad.fdb', crear: 'Sucursal Libertad y 47', direccion: 'Calle Cuatro 40', telefono: '6530000002', rfc: 'XEXX010101000', hora_tarde: '13:00', exportado: { productosTexto: productosSuc, historialTexto: texto(libertad), departamentosTexto: DEPTOS } },
+    { nombre: 'Nuevo León', archivo: 'nl.fdb', sucursal_id: 1, central: true, rfc: 'RIMA840116U87', exportado: { productosTexto: productosNL, historialTexto: texto(nl), departamentosTexto: DEPTOS } },
+    { nombre: 'Jazmín', archivo: 'jazmin.fdb', sucursal_id: 17, direccion: 'Calle Tres 30', telefono: '6530000001', rfc: 'XAXX010101000', exportado: { productosTexto: productosSuc, historialTexto: texto(jazmin), departamentosTexto: DEPTOS } },
+    { nombre: 'Libertad', archivo: 'libertad.fdb', crear: 'Sucursal Libertad y 47', direccion: 'Calle Cuatro 40', telefono: '6530000002', rfc: 'XEXX010101000', exportado: { productosTexto: productosSuc, historialTexto: texto(libertad), departamentosTexto: DEPTOS } },
   ].map(({ exportado, ...f }) => ({ ...f, ...leerArchivo(exportado) }));
 }
 
@@ -170,8 +170,6 @@ test('arranque con el Eleventa de cada farmacia', async (t) => {
     assert.deepEqual(suc(libertadId), { direccion: 'Calle Cuatro 40', telefono: '6530000002', rfc: 'XEXX010101000' });
     assert.deepEqual(suc(17), { direccion: 'Calle Tres 30', telefono: '6530000001', rfc: 'XAXX010101000' });
     assert.equal(suc(1).rfc, 'RIMA840116U87');
-    assert.deepEqual(db.prepare('SELECT sucursal_id, hora_tarde FROM conteo_config ORDER BY sucursal_id').all().map((c) => [c.sucursal_id, c.hora_tarde]),
-      [[1, '16:00'], [17, '13:00'], [libertadId, '13:00']]);
 
     assert.equal(db.prepare("SELECT precio_venta FROM productos WHERE codigo_barras = 'C-101'").get().precio_venta, 28);
     assert.equal(db.prepare("SELECT precio_venta FROM productos WHERE codigo_barras = 'C-SOLO-SISTEMA'").get().precio_venta, 9, 'lo que no está en Eleventa no se toca');

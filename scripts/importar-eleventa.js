@@ -290,7 +290,7 @@ async function cargarEnCentral(supabase, productos, { minimosSucursalId = null, 
     for (const f of data || []) ids.set(f.codigo_barras, Number(f.id));
     alAvanzar(`productos ${ids.size} de ${nuevos.length}`);
   }
-  // Existencia en 0 en todas las sucursales (así entran al inventario del día y a los reportes);
+  // Existencia en 0 en todas las sucursales (así entran al inventario de la semana y a los reportes);
   // los mínimos de Eleventa solo en la sucursal de donde vienen
   const filas = [];
   for (const p of nuevos) {

@@ -1,6 +1,6 @@
 // Lo del jefe en el celular: Inicio (lo vendido hoy en cada sucursal, lo que falta autorizar y las
 // alertas), Movimientos como en Eleventa y "Más" (ventas y utilidad, recomendaciones de qué pedir, cortes de caja, créditos,
-// inventario de las sucursales, inventarios del día con su autorización, registro de cambios y
+// inventario de las sucursales, el inventario de cada semana y su revisión, registro de cambios y
 // productos por día). Los administradores también usan Movimientos (de su sucursal). Usa las
 // funciones de movil.js.
 M.jefe = {
@@ -41,21 +41,28 @@ async function cargarInicio({ fresco = false } = {}) {
   }
 }
 
-// yaPaso: el turno ya terminó (la mañana, cuando ya es la tarde): si nadie lo contó, no se hizo
-function textoTurnoJefe(c, nombre, { yaPaso = false } = {}) {
-  if (!c) return yaPaso ? `${nombre}: <b class="m-rojo">no se contó</b>` : `${nombre}: <span class="m-suave">por empezar</span>`;
-  if (c.estado === 'abierto') return `${nombre}: <b>${c.contados} de ${c.productos}</b>${c.contados ? ` · ${c.sin_diferencia} cuadran` : ''}`;
-  if (c.estado === 'cancelado') return `${nombre}: cancelado`;
-  if (!c.contados) return `${nombre}: <b class="m-rojo">no se contó</b>`;
-  return `${nombre}: <b>${c.exactitud ?? 0}%</b> cuadró${c.por_autorizar ? ` · <b class="m-rojo">${c.por_autorizar} por autorizar</b>` : ''}`;
+// "28 dic"
+const fechaCortaJefe = (dia) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+// Cuándo es un inventario: "semana del 28 dic" (los de antes, por día: "3 nov")
+const cuandoConteo = (c) => (c.turno === 'semana' ? `semana del ${fechaCortaJefe(c.fecha)}` : fechaDia(`${c.fecha} 12:00:00`));
+
+// Cómo va un inventario: "15 de 21 contados", "95% cuadró"
+function textoConteoJefe(c) {
+  if (c.estado === 'abierto') return `<b>${c.contados} de ${c.productos}</b> contados${c.contados ? ` · ${c.sin_diferencia} cuadran` : ''}`;
+  if (c.estado === 'cancelado') return 'cancelado';
+  if (!c.contados) return '<b class="m-rojo">no se contó</b>';
+  return `terminado · <b>${c.exactitud ?? 0}%</b> cuadró${c.contados < c.productos ? ` (${c.contados} de ${c.productos} contados)` : ''}`
+    + `${c.por_autorizar ? ` · <b class="m-rojo">${c.por_autorizar} por autorizar</b>` : ''}`;
 }
 
-// Los dos turnos de hoy (y el inventario completo, si hay uno abierto)
-function textoInventarioHoy(s) {
-  const i = s.inventario_hoy;
-  if (!i) return textoTurnoJefe(s.conteo_hoy, 'Inventario');
-  if (!i.en_lista && !i.manana && !i.tarde) return '<span class="m-suave">Inventario: sin lista (ármala en Más → Lista del inventario)</span>';
-  return `${textoTurnoJefe(i.manana, 'Mañana', { yaPaso: i.turno_ahora === 'tarde' })} · ${textoTurnoJefe(i.tarde, 'Tarde')}`
+// El inventario de esta semana, y la semana pasada si no se contó o se quedó a medias
+function textoInventarioSemana(s) {
+  const i = s.inventario_semana;
+  if (!i) return s.conteo_hoy ? `Inventario: ${textoConteoJefe(s.conteo_hoy)}` : '<span class="m-suave">Inventario: por empezar</span>';
+  if (!i.en_lista && !i.conteo) return '<span class="m-suave">Inventario: sin lista (ármala en Más → Lista del inventario)</span>';
+  const pasada = i.anterior_estado === 'no_se_hizo' ? ' · La semana pasada <b class="m-rojo">no se contó</b>'
+    : i.anterior_estado === 'incompleto' ? ` · La semana pasada se contaron <b class="m-rojo">${i.anterior.contados} de ${i.anterior.productos}</b>` : '';
+  return `Inventario de la semana: ${i.conteo ? textoConteoJefe(i.conteo) : '<span class="m-suave">por empezar</span>'}${pasada}`
     + `${i.completo ? ` · Completo: <b>${i.completo.contados} de ${i.completo.productos}</b>` : ''}`;
 }
 
@@ -86,7 +93,7 @@ function pintarInicio(r) {
   pintarGlobosAutorizar(r.por_autorizar.length);
   $('ini-autorizar').innerHTML = r.por_autorizar.length ? `<div class="m-alerta-tarjeta">
     <b>${r.por_autorizar.length === 1 ? 'Un inventario por autorizar' : `${r.por_autorizar.length} inventarios por autorizar`}</b>
-    ${r.por_autorizar.map((c) => `<button data-conteo="${c.id}"><span>${escaparHtml(c.sucursal)} · ${escaparHtml(c.titulo || 'Inventario')} · ${escaparHtml(fechaDia(`${c.fecha} 12:00:00`))}</span>
+    ${r.por_autorizar.map((c) => `<button data-conteo="${c.id}"><span>${escaparHtml(c.sucursal)} · ${escaparHtml(c.titulo || 'Inventario')} · ${escaparHtml(cuandoConteo(c))}</span>
       <small>${c.por_autorizar} diferencia(s) · faltan ${dinero(c.faltante)} · sobran ${dinero(c.sobrante)}</small></button>`).join('')}
   </div>` : '';
   $('ini-sucursales').innerHTML = r.sucursales.map((s) => `
@@ -94,7 +101,7 @@ function pintarInicio(r) {
       ${r.ventas_disponibles ? `${ventasHoyTarjeta(s)}<div class="m-separador"></div>
       <div class="m-conteo-hoy">Inventario: <b>${dinero(s.valor_costo)}</b> a costo · ${piezas(s.piezas)}</div>`
     : `<div class="m-sucursal-fila"><b>${escaparHtml(s.sucursal)}</b><span>${dinero(s.valor_costo)}<small>a costo · ${piezas(s.piezas)}</small></span></div>`}
-      <div class="m-conteo-hoy">${textoInventarioHoy(s)}</div>
+      <div class="m-conteo-hoy">${textoInventarioSemana(s)}</div>
       <div class="m-chips">
         ${chipInventario(s, 'bajo_minimo', s.bajo_minimo)}
         ${chipInventario(s, 'agotados', s.agotados)}
@@ -334,7 +341,8 @@ function pintarConteoJefe() {
   const c = M.jefe.conteo;
   const caja = $('mas-contenido');
   $('mas-titulo').textContent = `${c.sucursal} · ${c.titulo || 'Inventario'}`;
-  $('mas-subtitulo').textContent = `${fechaDia(`${c.fecha} 12:00:00`)} · ${c.contados} de ${c.productos} contados · ${c.contados ? `${c.exactitud ?? 0}% cuadró` : 'nadie lo contó'}${c.terminador ? ` · terminó ${c.terminador}` : ''}`;
+  const cuando = c.turno === 'semana' ? `Semana del ${fechaCortaJefe(c.fecha)} al ${fechaCortaJefe(c.hasta || c.fecha)}` : fechaDia(`${c.fecha} 12:00:00`);
+  $('mas-subtitulo').textContent = `${cuando} · ${c.contados} de ${c.productos} contados · ${c.contados ? `${c.exactitud ?? 0}% cuadró` : 'nadie lo contó'}${c.terminador ? ` · terminó ${c.terminador}` : ''}`;
   const diferencias = c.renglones.filter((r) => r.contado != null && r.estado !== 'cuadra');
   const cuadran = c.renglones.filter((r) => r.estado === 'cuadra');
   const sinContar = c.renglones.filter((r) => r.contado == null);
@@ -384,19 +392,41 @@ async function autorizarConteo(decision) {
 }
 
 // ---------- Revisión semanal del inventario ----------
-// Cada turno de la semana (como la hoja de Excel): lo que faltó o sobró, quién contó y quién cobró
-// desde el conteo anterior. El jefe la marca como revisada.
-const TURNO_CORTO = { manana: 'Mañana', tarde: 'Tarde', completo: 'Completo', dia: 'Del día' };
+// El inventario de cada semana (como la hoja de Excel): lo que faltó o sobró, quién contó y quién cobró
+// desde el inventario anterior, junto a las 3 semanas anteriores para ver si a un producto le falta seguido.
+// El jefe la marca como revisada cuando ya se terminó de contar.
 const sumarDiasTexto = (dia, n) => {
   const [a, m, d] = dia.split('-').map(Number);
   return new Date(Date.UTC(a, m - 1, d + n)).toISOString().slice(0, 10);
 };
-const diaSemana = (dia) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
-const horaTexto = (iso) => (iso ? new Date(iso).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' }) : '');
-const conSigno = (n) => `${n > 0 ? '+' : '−'}${cantidadTexto(Math.abs(n))}`;
+const fechaHoraTexto = (iso) => (iso ? new Date(iso).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
+// Cuándo se contó: "El lun 28 de dic, 7:08 p.m." si fue de una vez, o "Del … al …"
+function cuandoContaron(c) {
+  const inicio = fechaHoraTexto(c.inicio);
+  const fin = fechaHoraTexto(c.fin);
+  return inicio === fin ? `El ${inicio}` : `Del ${inicio} al ${fin}`;
+}
+const conSigno = (n) => (n ? `${n > 0 ? '+' : '−'}${cantidadTexto(Math.abs(n))}` : '0');
+const ESTADO_SEMANA = { hecho: 'Contado', contando: 'Contando', pendiente: 'Pendiente', no_se_hizo: 'No se contó', sin_lista: 'Sin lista', por_venir: 'Por venir' };
+const TEXTO_SIN_CONTEO = {
+  pendiente: 'Todavía no empiezan a contar el inventario de esta semana.',
+  no_se_hizo: 'Esta semana nadie contó el inventario.',
+  sin_lista: 'Esta farmacia todavía no tenía lista del inventario.',
+  por_venir: 'Esta semana todavía no llega.',
+};
+
+function chipSemana(col) {
+  const c = col.conteo;
+  if (!c) return `<span class="m-chip ${col.estado === 'no_se_hizo' ? 'vencida' : 'enviada'}">${ESTADO_SEMANA[col.estado] || col.estado}</span>`;
+  if (c.estado === 'por_autorizar') return '<span class="m-chip vencida">Falta ajustar</span>';
+  if (col.estado === 'contando') return `<span class="m-chip enviada">Contando: ${c.contados} de ${c.productos}</span>`;
+  if (c.piezas_faltan) return `<span class="m-chip vencida">Faltan ${cantidadTexto(c.piezas_faltan)}</span>`;
+  if (c.piezas_sobran) return `<span class="m-chip enviada">Sobran ${cantidadTexto(c.piezas_sobran)}</span>`;
+  return '<span class="m-chip vendida">Cuadró</span>';
+}
 
 async function pantallaSemana({ sucursalId = null, desde = '', recargar = false } = {}) {
-  const caja = recargar ? $('mas-contenido') : pantallaMas('Revisión semanal', 'El inventario de cada turno', 'semana');
+  const caja = recargar ? $('mas-contenido') : pantallaMas('Revisión semanal', 'El inventario de cada semana', 'semana');
   if (recargar) caja.innerHTML = '<div class="m-cargando">Cargando…</div>';
   try {
     const sucursal = sucursalId || M.jefe.semana?.sucursal_id || '';
@@ -410,64 +440,60 @@ async function pantallaSemana({ sucursalId = null, desde = '', recargar = false 
 function pintarSemana() {
   const h = M.jefe.semana;
   const t = h.totales;
-  $('mas-subtitulo').textContent = `${h.sucursal}: ${diaSemana(h.desde)} al ${diaSemana(h.hasta)}`;
-  const esperados = h.turnos.filter((x) => !['por_venir', 'pendiente', 'sin_lista'].includes(x.estado)).length;
-  const sinHacer = h.turnos.filter((x) => x.estado === 'no_se_hizo');
-  const tarjetas = [];
-  for (let i = 0; i < 7; i += 1) {
-    const dia = sumarDiasTexto(h.desde, i);
-    const delDia = [
-      ...['manana', 'tarde'].map((turno) => ({ turno, t: h.turnos.find((x) => x.fecha === dia && x.turno === turno) }))
-        .filter((x) => x.t && x.t.estado !== 'por_venir' && x.t.estado !== 'sin_lista') // sin lista no había nada que contar
-        .map((x) => ({ turno: x.turno, estado: x.t.estado, conteo: h.conteos.find((c) => c.fecha === dia && c.turno === x.turno) || null })),
-      ...h.conteos.filter((c) => c.fecha === dia && !['manana', 'tarde'].includes(c.turno)).map((c) => ({ turno: c.turno, estado: 'hecho', conteo: c })),
-    ];
-    for (const col of delDia) {
-      const titulo = `${escaparHtml(diaSemana(dia))} · ${TURNO_CORTO[col.turno] || col.turno}`;
-      if (col.estado !== 'hecho' || !col.conteo) {
-        tarjetas.push(`<li class="m-semana-turno sin-hacer"><div class="m-dia-fila"><b>${titulo}</b><span class="m-chip vencida">${col.estado === 'pendiente' ? 'Pendiente' : 'No se hizo'}</span></div></li>`);
-        continue;
-      }
-      const c = col.conteo;
-      const difs = h.productos.map((p) => ({ p, x: p.celdas[c.id] })).filter(({ x }) => x && (x.estado === 'faltan' || x.estado === 'sobran'));
-      const chip = c.estado === 'por_autorizar' ? '<span class="m-chip vencida">Falta ajustar</span>'
-        : c.estado === 'abierto' ? '<span class="m-chip enviada">Contando</span>'
-          : c.piezas_faltan ? `<span class="m-chip vencida">Faltan ${cantidadTexto(c.piezas_faltan)}</span>`
-            : c.piezas_sobran ? `<span class="m-chip enviada">Sobran ${cantidadTexto(c.piezas_sobran)}</span>` : '<span class="m-chip vendida">Cuadró</span>';
-      tarjetas.push(`<li class="m-semana-turno m-semana-abrir" data-conteo="${c.id}">
-        <div class="m-dia-fila"><b>${titulo}</b>${chip}</div>
-        <small>${escaparHtml(horaTexto(c.inicio))} · contó ${escaparHtml(c.contaron.join(', ') || '—')} · ${c.contados} de ${c.productos}</small>
-        <small>Cobraron desde el conteo anterior: ${c.cobraron == null ? 'sin datos' : escaparHtml(c.cobraron.map((v) => `${v.usuario} (${v.ventas})`).join(', ') || 'nadie')}</small>
-        ${difs.length ? `<ul class="m-semana-difs">${difs.map(({ p, x }) => `<li class="${x.estado === 'faltan' ? 'menos' : 'mas'}">
-          <span>${escaparHtml(p.descripcion)}<small>sistema ${cantidadTexto(x.sistema)} · contó ${cantidadTexto(x.contado)}${x.motivo ? ` · ${escaparHtml(x.motivo)}` : ''}</small></span>
-          <b>${conSigno(x.diferencia)}</b></li>`).join('')}</ul>` : ''}
-        <button class="m-linea-boton m-semana-ver" data-conteo="${c.id}">Ver producto por producto ›</button>
-      </li>`);
-    }
-  }
-  const conDiferencia = h.productos.filter((p) => p.diferencia_semana);
+  const c = h.conteo;
+  const actual = h.semanas[h.semanas.length - 1];
+  const anteriores = h.semanas.slice(0, -1);
+  $('mas-subtitulo').textContent = `${h.sucursal}: del ${fechaCortaJefe(h.desde)} al ${fechaCortaJefe(h.hasta)}`;
+  // Lo de las semanas anteriores de un producto: "14 dic −1 · 21 dic ✓"
+  const historia = (p) => anteriores.map((col) => {
+    const x = col.conteo ? p.celdas[col.conteo.id] : null;
+    const valor = !col.conteo ? (col.estado === 'sin_lista' ? 'sin lista' : 'sin inventario')
+      : !x ? '—' : x.estado === 'no_contado' ? 'no se contó' : x.diferencia ? conSigno(x.diferencia) : '✓';
+    return `${fechaCortaJefe(col.desde)} ${valor}`;
+  }).join(' · ');
+  const difs = c ? h.productos.map((p) => ({ p, x: p.celdas[c.id] })).filter(({ x }) => x && (x.estado === 'faltan' || x.estado === 'sobran')) : [];
+  const repetidos = h.productos.filter((p) => p.semanas_con_diferencia >= 2);
+  const tarjeta = c ? `<li class="m-semana-turno m-semana-abrir" data-conteo="${c.id}">
+      <div class="m-dia-fila"><b>Inventario de la semana</b>${chipSemana(actual)}</div>
+      <small>Contó ${escaparHtml(c.contaron.join(', ') || '—')} · ${c.contados} de ${c.productos} productos · ${c.exactitud ?? 0}% cuadró</small>
+      <small>${escaparHtml(cuandoContaron(c))}${c.nota ? ` · ${escaparHtml(c.nota)}` : ''}</small>
+      <small>Cobraron desde el inventario anterior${c.periodo_desde ? ` (${escaparHtml(fechaHoraTexto(c.periodo_desde))})` : ''}: ${c.cobraron == null ? 'sin datos'
+    : escaparHtml(c.cobraron.map((v) => `${v.usuario} (${v.ventas})`).join(', ') || 'nadie')}</small>
+      ${difs.length ? `<ul class="m-semana-difs">${difs.map(({ p, x }) => `<li class="${x.estado === 'faltan' ? 'menos' : 'mas'}">
+        <span>${escaparHtml(p.descripcion)}<small>sistema ${cantidadTexto(x.sistema)} · contó ${cantidadTexto(x.contado)}${x.motivo ? ` · ${escaparHtml(x.motivo)}` : ''}</small>
+          ${anteriores.length ? `<small>Antes: ${escaparHtml(historia(p))}</small>` : ''}</span>
+        <b>${conSigno(x.diferencia)}</b></li>`).join('')}</ul>` : '<small>Todo lo que se contó cuadró.</small>'}
+      <button class="m-linea-boton m-semana-ver" data-conteo="${c.id}">Ver producto por producto ›</button>
+    </li>`
+    : `<li class="m-semana-turno ${h.estado === 'no_se_hizo' ? 'sin-hacer' : ''}"><div class="m-dia-fila"><b>Inventario de la semana</b>${chipSemana(actual)}</div>
+      <small>${TEXTO_SIN_CONTEO[h.estado] || ''}</small></li>`;
   $('mas-contenido').innerHTML = `
     <div class="m-chips">${h.sucursales.map((s) => `<button class="m-chip-boton ${s.id === h.sucursal_id ? 'activo' : ''}" data-sem-sucursal="${s.id}">${escaparHtml(s.nombre)}</button>`).join('')}</div>
     <div class="m-fila-accion m-semana-nav">
       <button class="m-boton secundario" data-sem-ir="-7">← Anterior</button>
       <button class="m-boton secundario" data-sem-ir="7" ${h.hasta >= h.hoy ? 'disabled' : ''}>Siguiente →</button>
     </div>
-    <div class="m-resumen"><span>Turnos contados <b>${t.turnos_hechos} de ${esperados}</b></span><span>Faltaron <b class="m-rojo">${dinero(t.faltante)}</b></span></div>
-    <div class="m-explicacion">Faltaron <b>${cantidadTexto(t.piezas_faltan)}</b> pieza(s) y sobraron <b>${cantidadTexto(t.piezas_sobran)}</b> (${dinero(t.sobrante)}). Cada conteo revisa lo que pasó desde el anterior; la existencia ya quedó en lo que se contó.</div>
-    ${sinHacer.length ? `<div class="m-alerta-tarjeta"><b>No se contó</b><small>${sinHacer.map((x) => `${escaparHtml(diaSemana(x.fecha))} ${TURNO_CORTO[x.turno].toLowerCase()}`).join(' · ')}</small></div>` : ''}
-    <div class="m-titulo-seccion">Cada turno</div>
-    <ul class="m-lista">${tarjetas.join('') || '<li class="m-vacio">Esta semana no hay inventarios de esta farmacia.</li>'}</ul>
-    ${conDiferencia.length ? `<div class="m-titulo-seccion">Productos con diferencia en la semana</div>
-      <ul class="m-tabla-hoja">${conDiferencia.map((p) => `<li><span>${escaparHtml(p.descripcion)}</span><b class="${p.diferencia_semana < 0 ? 'm-rojo' : ''}">${conSigno(p.diferencia_semana)}</b><small>${dinero(Math.abs(p.valor_semana))}</small></li>`).join('')}</ul>` : ''}
+    <div class="m-resumen"><span>Faltaron <b class="m-rojo">${dinero(t.faltante)}</b></span><span>Sobraron <b>${dinero(t.sobrante)}</b></span></div>
+    ${c ? `<div class="m-explicacion">Faltaron <b>${cantidadTexto(t.piezas_faltan)}</b> pieza(s) y sobraron <b>${cantidadTexto(t.piezas_sobran)}</b>. El inventario revisa lo que pasó desde el anterior; la existencia ya quedó en lo que se contó.</div>` : ''}
+    <ul class="m-lista">${tarjeta}</ul>
+    <div class="m-titulo-seccion">Las últimas 4 semanas</div>
+    <ul class="m-tabla-hoja">${h.semanas.map((col) => `<li${col.conteo ? ` class="m-semana-abrir" data-conteo="${col.conteo.id}"` : ''}>
+      <span>${escaparHtml(fechaCortaJefe(col.desde))} al ${escaparHtml(fechaCortaJefe(col.hasta))}</span>
+      <b class="${col.estado === 'no_se_hizo' || (col.conteo && col.conteo.faltante) ? 'm-rojo' : ''}">${col.conteo ? (col.conteo.faltante ? `faltó ${dinero(col.conteo.faltante)}` : 'cuadró') : ESTADO_SEMANA[col.estado] || ''}</b>
+      ${col.conteo ? `<small>${col.conteo.contados} de ${col.conteo.productos} contados · ${col.conteo.exactitud ?? 0}% cuadró${col.estado === 'contando' ? ' · todavía lo están contando' : ''}</small>` : ''}</li>`).join('')}</ul>
+    ${repetidos.length ? `<div class="m-titulo-seccion">No cuadraron en 2 semanas o más</div>
+      <ul class="m-tabla-hoja">${repetidos.map((p) => `<li><span>${escaparHtml(p.descripcion)}</span><b class="${p.diferencia_total < 0 ? 'm-rojo' : ''}">${conSigno(p.diferencia_total)}</b>
+        <small>${p.semanas_con_diferencia} de 4 semanas · ${dinero(Math.abs(p.valor_total))}</small></li>`).join('')}</ul>` : ''}
     ${h.revisada ? `<div class="m-explicacion">Revisada por <b>${escaparHtml(h.revisada.por)}</b> el ${escaparHtml(fechaDia(h.revisada.fecha))}.</div>`
-    : h.conteos.length ? '<button class="m-boton principal" data-sem-revisar>Marcar la semana como revisada</button>' : ''}`;
+    : h.estado === 'hecho' ? '<button class="m-boton principal" data-sem-revisar>Marcar la semana como revisada</button>'
+      : h.estado === 'contando' ? '<div class="m-explicacion">Cuando terminen de contarlo (o se cierre solo el domingo a medianoche) la puedes marcar como revisada.</div>' : ''}`;
 }
 
 async function revisarSemana(boton) {
   const h = M.jefe.semana;
   const confirmado = await confirmarHoja({
     titulo: 'Marcar como revisada',
-    mensaje: `${escaparHtml(h.sucursal)}, semana del ${escaparHtml(diaSemana(h.desde))}: faltaron ${cantidadTexto(h.totales.piezas_faltan)} pieza(s) (${dinero(h.totales.faltante)}). Queda en el registro de cambios.`,
+    mensaje: `${escaparHtml(h.sucursal)}, semana del ${escaparHtml(fechaCortaJefe(h.desde))} al ${escaparHtml(fechaCortaJefe(h.hasta))}: faltaron ${cantidadTexto(h.totales.piezas_faltan)} pieza(s) (${dinero(h.totales.faltante)}). Queda en el registro de cambios.`,
     boton: 'Marcar como revisada',
   });
   if (!confirmado) return;
@@ -519,7 +545,7 @@ async function pantallaCambios({ mas = false } = {}) {
 
 // ---------- Lista del inventario de cada farmacia (la arma el jefe) ----------
 async function pantallaListaInventario({ sucursalId = null, recargar = false } = {}) {
-  const caja = recargar ? $('mas-contenido') : pantallaMas('Lista del inventario', 'Lo que se cuenta en cada turno', 'lista');
+  const caja = recargar ? $('mas-contenido') : pantallaMas('Lista del inventario', 'Lo que se cuenta cada semana', 'lista');
   try {
     const sucursal = sucursalId || M.jefe.lista?.sucursal_id || '';
     const [lista, departamentos] = await Promise.all([
@@ -537,7 +563,7 @@ async function pantallaListaInventario({ sucursalId = null, recargar = false } =
 function pintarListaInventario() {
   const l = M.jefe.lista;
   const caja = $('mas-contenido');
-  $('mas-subtitulo').textContent = `${l.sucursal}: ${l.total} producto(s)${l.total ? ` · unos ${l.minutos_por_turno} min por turno` : ''}`;
+  $('mas-subtitulo').textContent = `${l.sucursal}: ${l.total} producto(s)${l.total ? ` · unos ${l.minutos} min cada semana` : ''}`;
   const opcionesDepto = (M.jefe.departamentos || []).map((d) => `<option value="${escaparHtml(d.nombre)}">${escaparHtml(d.nombre)}</option>`).join('');
   const otras = l.sucursales.filter((s) => s.id !== l.sucursal_id);
   let departamento = null;
@@ -555,9 +581,8 @@ function pintarListaInventario() {
   }).join('');
   caja.innerHTML = `
     <div class="m-chips">${l.sucursales.map((s) => `<button class="m-chip-boton ${s.id === l.sucursal_id ? 'activo' : ''}" data-lista-sucursal="${s.id}">${escaparHtml(s.nombre)}</button>`).join('')}</div>
-    <div class="m-explicacion">Cada día la farmacia cuenta <b>dos veces</b> esta lista: en el turno de la mañana y en el de la tarde, sin ver lo que dice el sistema. Los cambios se ven desde el siguiente turno.</div>
-    <div class="m-fila-accion"><label for="lista-hora">La tarde empieza a las</label><input id="lista-hora" type="time" value="${escaparHtml(l.hora_tarde)}">
-      <button class="m-boton secundario" data-lista-accion="hora">Guardar</button></div>
+    <div class="m-explicacion">Cada semana la farmacia cuenta esta lista <b>una vez</b>, el día que pueda (de lunes a domingo), sin ver lo que dice el sistema.
+      ${l.semana && l.semana.armado ? `El inventario de esta semana ya se armó con ${l.semana.productos} producto(s): lo que cambies aquí entra en el de la semana que viene.` : 'Lo que cambies aquí entra en el inventario de esta semana.'}</div>
 
     <div class="m-titulo-seccion">Agregar productos</div>
     <form id="lista-buscar-form" class="m-buscar">
@@ -618,11 +643,6 @@ async function accionLista(boton) {
       aviso('Se quitó de la lista', 'exito');
       return pintarListaInventario();
     }
-    if (accion === 'hora') {
-      await api('/api/conteos/config', { method: 'PUT', body: { sucursal_id: sucursal, hora_tarde: $('lista-hora').value } });
-      aviso(`Listo: en ${l.sucursal} la tarde empieza a las ${$('lista-hora').value}`, 'exito');
-      return pantallaListaInventario({ recargar: true });
-    }
     if (accion === 'depto') {
       const depto = $('lista-depto').value;
       if (!depto) return aviso('Elige un departamento', 'error');
@@ -638,7 +658,7 @@ async function accionLista(boton) {
       return pintarListaInventario();
     }
     if (accion === 'vaciar') {
-      const seguro = await confirmarHoja({ titulo: 'Quitar todos', mensaje: `Se queda vacía la lista de <b>${escaparHtml(l.sucursal)}</b>: ya no se contará nada en los turnos hasta que agregues productos.`, boton: 'Quitar todos', peligro: true });
+      const seguro = await confirmarHoja({ titulo: 'Quitar todos', mensaje: `Se queda vacía la lista de <b>${escaparHtml(l.sucursal)}</b>: ya no se contará nada hasta que agregues productos.`, boton: 'Quitar todos', peligro: true });
       if (!seguro) return null;
       M.jefe.lista = await api('/api/conteos/lista/quitar', { method: 'POST', body: { sucursal_id: sucursal, todo: true } });
       return pintarListaInventario();
@@ -1236,7 +1256,9 @@ $('mas-volver').addEventListener('click', () => {
   if (M.jefe.pantalla === 'conteo') {
     const c = M.jefe.conteo;
     M.jefe.conteo = null;
-    pantallaSemana(c ? { sucursalId: c.sucursal_id, desde: c.fecha } : {});
+    // Se regresa a la semana que se estaba revisando (o a la del inventario, si se abrió desde otro lado)
+    const misma = c && M.jefe.semana && M.jefe.semana.sucursal_id === Number(c.sucursal_id);
+    pantallaSemana(c ? { sucursalId: c.sucursal_id, desde: misma ? M.jefe.semana.desde : c.fecha } : {});
     return;
   }
   mostrarMenuMas();

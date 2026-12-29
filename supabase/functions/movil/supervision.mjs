@@ -3,15 +3,14 @@
 // - Movimientos de inventario como en Eleventa: cuánto había, cuánto hay, quién lo hizo y por qué.
 // - Registro de cambios: precios, altas, usuarios, cancelaciones, cortes, salidas de efectivo...
 // - Inventario de todas las sucursales: valor, bajo mínimo, agotados, negativos y sin movimiento.
-// - Inventario del día: cada día se arma una lista corta por sucursal, se cuenta con el celular sin
-//   ver lo que dice el sistema, lo que no cuadra se recuenta una vez y lleva motivo; al terminar, la
-//   existencia queda en lo que se contó (el jefe lo revisa cada semana). Se respetan las ventas hechas mientras se cuenta.
+// - Inventario de la semana: cada semana (de lunes a domingo, el día que la farmacia pueda) se cuenta la
+//   lista que arma el jefe, con el celular y sin ver lo que dice el sistema; lo que no cuadra se recuenta
+//   una vez y lleva motivo; al terminar, la existencia queda en lo que se contó y el jefe lo revisa en la
+//   Revisión semanal. Se respetan las ventas hechas mientras se cuenta.
 //
 // Como el resto de la función, no depende de Deno ni de Node: recibe el cliente de Supabase ya creado.
 
 export const ZONA_HORARIA = 'America/Mexico_City';
-// El turno de la tarde del inventario empieza a esta hora si el jefe no pone otra
-export const HORA_TARDE = '14:00';
 export const DIAS_SIN_MOVIMIENTO = 60;
 // Más piezas que estas de un producto, escritas de una vez, son un código de barras escaneado en la cantidad
 const PIEZAS_MAXIMAS = 100000;
@@ -41,7 +40,7 @@ const CLASES = [
   { clase: 'cancelacion', prefijos: ['Cancelación de la venta'] },
   { clase: 'devolucion', prefijos: ['Devolución de la venta'] },
   { clase: 'apoyo', prefijos: ['Apoyo folio', 'Cancelación del apoyo'] },
-  { clase: 'conteo', prefijos: ['Conteo físico', 'Inventario del día', 'Inventario de la mañana', 'Inventario de la tarde', 'Inventario completo'] },
+  { clase: 'conteo', prefijos: ['Conteo físico', 'Inventario de la semana', 'Inventario completo', 'Inventario del día', 'Inventario de la mañana', 'Inventario de la tarde'] },
   { clase: 'recepcion', prefijos: ['Recepción de mercancía'] },
   { clase: 'alta', prefijos: ['Existencia inicial'] },
   { clase: 'prestamo', prefijos: ['Préstamo P-', 'Devolución del préstamo P-'] },
@@ -213,12 +212,15 @@ export function describirCambiosProducto(antes, despues) {
   };
 }
 
-// ---------- Inventario del día ----------
+// ---------- Inventario de la semana ----------
+// 'semana' es el de cada semana (su fecha es el lunes). 'dia', 'manana' y 'tarde' son de antes, de cuando
+// se contaba dos veces al día: se siguen mostrando con su nombre.
 export const TURNOS = {
+  semana: 'Inventario de la semana',
+  completo: 'Inventario completo',
   dia: 'Inventario del día',
   manana: 'Inventario de la mañana',
   tarde: 'Inventario de la tarde',
-  completo: 'Inventario completo',
 };
 export const RAZONES_CONTEO = {
   lista: 'De la lista del inventario',
@@ -271,6 +273,16 @@ export function crearSupervision({
   function sumarDias(dia, n) {
     const [a, m, d] = dia.split('-').map(Number);
     return new Date(Date.UTC(a, m - 1, d + n)).toISOString().slice(0, 10);
+  }
+
+  // El lunes de la semana de ese día (las semanas van de lunes a domingo)
+  function lunesDe(dia) {
+    return sumarDias(dia, -((new Date(`${dia}T12:00:00Z`).getUTCDay() + 6) % 7));
+  }
+
+  // "28 dic"
+  function fechaCorta(dia) {
+    return new Date(`${dia}T12:00:00Z`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   }
 
   function diaValido(texto) {
@@ -661,26 +673,21 @@ export function crearSupervision({
     };
   }
 
-  // ---------- Inventario: la lista del jefe, dos turnos al día y el inventario completo ----------
-  // Cada farmacia tiene su lista de productos (la arma el jefe). Cada día se cuenta dos veces: en el
-  // turno de la mañana y en el de la tarde (empieza a la hora que diga el jefe, 14:00 si no se cambia).
-  // Aparte, el jefe puede empezar un inventario completo (todo o un departamento) que queda abierto
-  // hasta que se termina.
+  // ---------- Inventario: la lista del jefe, una vez por semana, y el inventario completo ----------
+  // Cada farmacia tiene su lista de productos (la arma el jefe) y la cuenta una vez por semana, el día que
+  // pueda: el inventario de la semana está abierto de lunes a domingo y, si no lo terminan, se cierra solo
+  // al empezar la semana siguiente con lo que se contó. Aparte, el jefe puede empezar un inventario
+  // completo (todo o un departamento) que queda abierto hasta que se termina.
   const formatoHora = new Intl.DateTimeFormat('en-GB', { timeZone: zona, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const horaDe = (instante = new Date()) => formatoHora.format(instante).replace(/^24/, '00');
-  const horaValida = (texto) => {
-    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(texto || '').trim());
-    return m ? `${m[1].padStart(2, '0')}:${m[2]}` : null;
-  };
   const turnoDe = (c) => c.turno || 'dia';
   const tituloConteo = (c) => `${TURNOS[turnoDe(c)] || TURNOS.dia}${c.departamento ? ` · ${c.departamento}` : ''}`;
+  // Cómo empieza la nota de sus ajustes: "Inventario de la semana del 28 dic", "Inventario de la tarde 3 nov"
+  const etiquetaConteo = (c) => (turnoDe(c) === 'semana'
+    ? `${TURNOS.semana} del ${fechaCorta(c.fecha)}`
+    : `${TURNOS[turnoDe(c)] || TURNOS.dia} ${fechaCorta(c.fecha)}`);
   const porDepartamento = (a, b) => (a.departamento || '￿').localeCompare(b.departamento || '￿', 'es')
     || String(a.descripcion || '').localeCompare(String(b.descripcion || ''), 'es');
-
-  async function configDe(sucursalId) {
-    const { data } = await consultar(sb().from('conteo_config').select('hora_tarde').eq('sucursal_id', Number(sucursalId)).limit(1));
-    return { hora_tarde: (data && data[0] && horaValida(data[0].hora_tarde)) || HORA_TARDE };
-  }
 
   async function sucursalValida(id) {
     const s = (await sucursalesActivas()).find((x) => x.id === Number(id));
@@ -838,6 +845,8 @@ export function crearSupervision({
       sucursal_id: Number(c.sucursal_id),
       sucursal: n.sucursal(c.sucursal_id),
       fecha: c.fecha,
+      // El de la semana va del lunes (su fecha) al domingo
+      hasta: turnoDe(c) === 'semana' ? sumarDias(c.fecha, 6) : c.fecha,
       turno: turnoDe(c),
       departamento: c.departamento || '',
       titulo: tituloConteo(c),
@@ -872,9 +881,9 @@ export function crearSupervision({
     return conteoParaMostrar(c, filas, n, { conRenglones: false, conTotales });
   }
 
-  // Termina un conteo: lo que no se contó queda como "no contado" y, si hay diferencias, pasa a autorizar
+  // Termina un conteo: lo que no se contó queda como "no contado".
   // Lo que no cuadró se ajusta al terminar, por la diferencia (se respetan las ventas hechas después de
-  // contar): así el siguiente turno empieza con lo que de verdad hay y no carga con lo que faltó antes.
+  // contar): así la semana siguiente empieza con lo que de verdad hay y no carga con lo que faltó antes.
   // No hace falta que el jefe lo autorice: lo revisa en la revisión semanal. El ajuste queda a nombre
   // de quien contó.
   async function ajustarDiferencias(c, filas) {
@@ -883,7 +892,6 @@ export function crearSupervision({
       sb().from('conteo_detalle').update({ decision: 'aprobado', decidido_por: null, decidido: new Date().toISOString() })
         .in('id', filas.map((r) => Number(r.id))).eq('conteo_id', Number(c.id)).eq('decision', 'pendiente').select('*')
     );
-    const dia = new Date(`${c.fecha}T12:00:00Z`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' });
     const porQuien = new Map();
     for (const r of data || []) {
       const quien = Number(r.contado_por) || 0;
@@ -900,7 +908,7 @@ export function crearSupervision({
         cantidad: Math.abs(r2(r.diferencia)),
         validar: false,
         descripcion: r.descripcion,
-        nota: `${TURNOS[turnoDe(c)] || TURNOS.dia} ${dia}: el sistema tenía ${r2(r.existencia_sistema)} y se contaron ${r2(r.contado)}`
+        nota: `${etiquetaConteo(c)}: el sistema tenía ${r2(r.existencia_sistema)} y se contaron ${r2(r.contado)}`
           + `${r.motivo ? ` (${r.motivo})` : Number(r.reconteos) ? '' : ' (sin recontar)'}`,
       }));
       try {
@@ -919,7 +927,7 @@ export function crearSupervision({
     return { aplicados, fallidos };
   }
 
-  async function finalizar(c, usuario, { automatico = false, porTurno = false } = {}) {
+  async function finalizar(c, usuario, { automatico = false } = {}) {
     const ahora = new Date().toISOString();
     await consultar(
       sb().from('conteo_detalle').update({ decision: 'no_contado' }).eq('conteo_id', Number(c.id)).is('contado', null).eq('decision', 'pendiente')
@@ -937,7 +945,7 @@ export function crearSupervision({
       updated_at: ahora,
     };
     if (automatico) {
-      cambios.nota = !t.contados ? 'Nadie lo contó' : porTurno ? 'Se cerró solo al empezar el turno de la tarde' : 'Se cerró solo al día siguiente';
+      cambios.nota = !t.contados ? 'Nadie lo contó' : turnoDe(c) === 'semana' ? 'Se cerró solo al terminar la semana' : 'Se cerró solo';
     }
     const { data } = await consultar(sb().from('conteos').update(cambios).eq('id', Number(c.id)).eq('estado', 'abierto').select('*'));
     if (!data || !data.length) return null; // alguien más lo terminó al mismo tiempo
@@ -973,17 +981,18 @@ export function crearSupervision({
     return final;
   }
 
-  // Lo que se quedó abierto se cierra solo: los turnos de días anteriores y, al empezar la tarde, el de
-  // la mañana. El inventario completo no: sigue abierto hasta que se termina o se cancela.
-  async function cerrarAnteriores(sucursalId, hoy, turno) {
-    const { data } = await consultar(
-      sb().from('conteos').select('*').eq('sucursal_id', sucursalId).eq('estado', 'abierto').lte('fecha', hoy).limit(40)
-    );
+  // Un inventario que ya no es el de esta semana: el de una semana que ya pasó o uno de los turnos de antes
+  // (de cuando se contaba dos veces al día). El inventario completo nunca: sigue hasta que se termina o se cancela.
+  const yaPaso = (c, lunes) => turnoDe(c) !== 'completo' && (turnoDe(c) !== 'semana' || c.fecha < lunes);
+
+  // Lo que se quedó abierto se cierra solo, con lo que se contó: el inventario de una semana que ya pasó y
+  // los de los turnos de antes. Sin sucursal, los de todas.
+  async function cerrarAnteriores(sucursalId, lunes = lunesDe(diaDe())) {
+    let consulta = sb().from('conteos').select('*').eq('estado', 'abierto').neq('turno', 'completo');
+    if (sucursalId) consulta = consulta.eq('sucursal_id', Number(sucursalId));
+    const { data } = await consultar(consulta.order('id').limit(60));
     for (const c of data || []) {
-      const t = turnoDe(c);
-      if (t === 'completo') continue;
-      const deLaManana = c.fecha === hoy && t === 'manana' && turno === 'tarde';
-      if (c.fecha < hoy || deLaManana) await finalizar(c, null, { automatico: true, porTurno: deLaManana });
+      if (yaPaso(c, lunes)) await finalizar(c, null, { automatico: true });
     }
   }
 
@@ -995,19 +1004,18 @@ export function crearSupervision({
     return data && data[0] ? data[0] : null;
   }
 
-  // El conteo del turno que corre (mañana o tarde) de la sucursal; si todavía no existe, se arma con
+  // El inventario de esta semana de la sucursal (su fecha es el lunes); si todavía no existe, se arma con
   // los productos de su lista. Solo una computadora o celular lo arma a la vez: se "aparta" poniendo
   // productos = -1 mientras se arma. También dice si hay un inventario completo abierto.
+  // (Se sigue llamando "de hoy": es el que toca ahora; así lo piden también los celulares de antes.)
   async function conteoDeHoy(usuario, { sucursal_id } = {}) {
     const sucursalId = await sucursalDelConteo(usuario, sucursal_id);
-    const hoy = diaDe();
-    const { hora_tarde } = await configDe(sucursalId);
-    const turno = horaDe() < hora_tarde ? 'manana' : 'tarde';
-    await cerrarAnteriores(sucursalId, hoy, turno);
+    const lunes = lunesDe(diaDe());
+    await cerrarAnteriores(sucursalId, lunes);
     const abierto = await completoAbierto(sucursalId);
     const completo = abierto ? await resumenConteo(abierto, { conTotales: esJefe(usuario) }) : null;
     const buscar = async () => {
-      const { data } = await consultar(sb().from('conteos').select('*').eq('sucursal_id', sucursalId).eq('fecha', hoy).eq('turno', turno).limit(1));
+      const { data } = await consultar(sb().from('conteos').select('*').eq('sucursal_id', sucursalId).eq('fecha', lunes).eq('turno', 'semana').limit(1));
       return data && data[0] ? data[0] : null;
     };
     let c = await buscar();
@@ -1015,12 +1023,12 @@ export function crearSupervision({
       if (!(await cuantosEnLista(sucursalId))) {
         const n = await nombres({ sucursales: [sucursalId] });
         return {
-          sin_lista: true, sucursal_id: sucursalId, sucursal: n.sucursal(sucursalId), fecha: hoy, turno,
-          titulo: TURNOS[turno], hora_tarde, productos: 0, contados: 0, renglones: [], completo,
+          sin_lista: true, sucursal_id: sucursalId, sucursal: n.sucursal(sucursalId), fecha: lunes, hasta: sumarDias(lunes, 6), turno: 'semana',
+          titulo: TURNOS.semana, productos: 0, contados: 0, renglones: [], completo,
         };
       }
       try {
-        await consultar(sb().from('conteos').insert({ sucursal_id: sucursalId, fecha: hoy, turno, estado: 'abierto', productos: 0 }).select('id'));
+        await consultar(sb().from('conteos').insert({ sucursal_id: sucursalId, fecha: lunes, turno: 'semana', estado: 'abierto', productos: 0 }).select('id'));
       } catch (error) {
         if (error.codigo !== '23505') throw error; // otro lo creó al mismo tiempo
       }
@@ -1049,7 +1057,7 @@ export function crearSupervision({
       await esperar(1200); // otro lo está armando
       c = await buscar();
     }
-    return { ...(await mostrarConteo(c, usuario)), hora_tarde, completo };
+    return { ...(await mostrarConteo(c, usuario)), completo };
   }
 
   async function conteoEditable(usuario, conteoId) {
@@ -1057,19 +1065,14 @@ export function crearSupervision({
     if (!c) throw new ErrorApp('Conteo no encontrado', { status: 404 });
     await sucursalDelConteo(usuario, c.sucursal_id);
     if (c.estado !== 'abierto') throw new ErrorApp('Este inventario ya se terminó; actualiza la pantalla', { codigo: 'CONTEO_CERRADO' });
-    // Su turno ya pasó (es de otro día, o es el de la mañana y ya empezó la tarde): se cierra solo y ya no se cuenta en él
-    // (un celular que se quedó con la lista vieja abierta guardaba ahí lo del turno nuevo)
-    const t = turnoDe(c);
-    if (t !== 'completo') {
-      const hoy = diaDe();
-      const { hora_tarde } = await configDe(c.sucursal_id);
-      const turno = horaDe() < hora_tarde ? 'manana' : 'tarde';
-      if (c.fecha < hoy || (c.fecha === hoy && t === 'manana' && turno === 'tarde')) {
-        await cerrarAnteriores(Number(c.sucursal_id), hoy, turno);
-        throw new ErrorApp(c.fecha < hoy
-          ? 'Ese inventario era de otro día y ya se cerró; actualiza la pantalla'
-          : 'Ya empezó el inventario de la tarde: el de la mañana se cerró solo. Actualiza la pantalla.', { codigo: 'CONTEO_CERRADO' });
-      }
+    // Su semana ya pasó (o es de los turnos de antes): se cierra solo y ya no se cuenta en él
+    // (un celular que se quedó con la lista vieja abierta guardaría ahí lo de la semana nueva)
+    const lunes = lunesDe(diaDe());
+    if (yaPaso(c, lunes)) {
+      await cerrarAnteriores(Number(c.sucursal_id), lunes);
+      throw new ErrorApp(turnoDe(c) === 'semana'
+        ? 'Ese inventario era de la semana pasada y ya se cerró solo; actualiza la pantalla'
+        : 'Ese inventario era de los turnos de antes y ya se cerró; actualiza la pantalla', { codigo: 'CONTEO_CERRADO' });
     }
     return c;
   }
@@ -1218,7 +1221,6 @@ export function crearSupervision({
     let rechazados = [];
     try {
       rechazados = await apartar(idsRechazar, 'rechazado');
-      const dia = new Date(`${c.fecha}T12:00:00Z`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' });
       const movimientos = aprobados.filter((r) => Math.abs(Number(r.diferencia)) > EPS).map((r) => ({
         producto_id: Number(r.producto_id),
         sucursal_id: Number(c.sucursal_id),
@@ -1226,7 +1228,7 @@ export function crearSupervision({
         cantidad: Math.abs(r2(r.diferencia)),
         validar: false,
         descripcion: r.descripcion,
-        nota: `${TURNOS[turnoDe(c)] || TURNOS.dia} ${dia}: el sistema tenía ${r2(r.existencia_sistema)} y se contaron ${r2(r.contado)}${r.motivo ? ` (${r.motivo})` : ''}`,
+        nota: `${etiquetaConteo(c)}: el sistema tenía ${r2(r.existencia_sistema)} y se contaron ${r2(r.contado)}${r.motivo ? ` (${r.motivo})` : ''}`,
       }));
       if (movimientos.length) await aplicarMovimientos(movimientos, Number(usuario.id));
     } catch (error) {
@@ -1248,7 +1250,7 @@ export function crearSupervision({
       usuario,
       sucursal_id: c.sucursal_id,
       tipo: 'conteo_autorizado',
-      descripcion: `${n.sucursal(c.sucursal_id)}, ${tituloConteo(c).toLowerCase()} del ${c.fecha}: ${aprobados.length} ajuste(s) aprobado(s) ($${valor(aprobados).toFixed(2)})`
+      descripcion: `${n.sucursal(c.sucursal_id)}, ${etiquetaConteo(c).replace(/^Inventario/, 'inventario')}: ${aprobados.length} ajuste(s) aprobado(s) ($${valor(aprobados).toFixed(2)})`
         + `${rechazados.length ? ` y ${rechazados.length} rechazado(s)` : ''}`,
       detalle: {
         conteo_id: Number(c.id),
@@ -1260,10 +1262,11 @@ export function crearSupervision({
   }
 
   // ---------- Revisión semanal del inventario (jefe) ----------
-  // Como la hoja de Excel de antes: los productos que se contaron en la semana en renglones y cada
-  // conteo (día y turno) en columnas, con lo que se contó y si cuadró. Cada conteo revisa lo que pasó
-  // desde el conteo anterior de esa farmacia: dice quién contó y quién cobró en ese tiempo.
-  const lunesDe = (dia) => sumarDias(dia, -((new Date(`${dia}T12:00:00Z`).getUTCDay() + 6) % 7));
+  // Como la hoja de Excel de antes: los productos de la lista en renglones y el inventario de cada semana en
+  // columnas (la semana que se revisa y las 3 anteriores), con lo que se contó y si cuadró: así se ve si a un
+  // producto le falta seguido. El de la semana revisa lo que pasó desde el inventario anterior que se contó:
+  // dice quién contó y quién cobró en ese tiempo.
+  const SEMANAS_EN_LA_HOJA = 4;
   const detalleDe = (f) => {
     if (!f || f.detalle == null) return {};
     if (typeof f.detalle !== 'string') return f.detalle;
@@ -1284,150 +1287,167 @@ export function crearSupervision({
     return (data || []).find((f) => detalleDe(f).semana === lunes) || null;
   }
 
+  // Desde qué día tiene lista la farmacia (su primer inventario o el primer producto de su lista): una semana sin
+  // inventario antes de eso no es que no se hiciera, no había nada que contar
+  async function listaDesdeDe(sucursalId) {
+    const [{ data: primerConteo }, { data: primerEnLista }] = await Promise.all([
+      consultar(sb().from('conteos').select('fecha').eq('sucursal_id', Number(sucursalId)).gt('productos', 0).neq('turno', 'completo').order('fecha').limit(1)),
+      consultar(sb().from('conteo_lista').select('agregado').eq('sucursal_id', Number(sucursalId)).order('agregado').limit(1)),
+    ]);
+    return [primerConteo && primerConteo[0] && primerConteo[0].fecha, primerEnLista && primerEnLista[0] ? diaDe(new Date(primerEnLista[0].agregado)) : null]
+      .filter(Boolean).sort()[0] || null;
+  }
+
+  // Cómo quedó la semana que empieza en `lunes`: 'hecho' (se contó y se terminó), 'contando' (van a la mitad),
+  // 'pendiente' (es esta semana y no han empezado), 'no_se_hizo', 'sin_lista' (no había lista) o 'por_venir'
+  function estadoDeSemana(lunes, c, filas, { estaSemana, listaDesde }) {
+    if (c && filas.some((r) => r.contado != null)) return c.estado === 'abierto' ? 'contando' : 'hecho';
+    if (lunes > estaSemana) return 'por_venir';
+    if (lunes === estaSemana) return 'pendiente';
+    if (c) return 'no_se_hizo';
+    return listaDesde && sumarDias(lunes, 6) >= listaDesde ? 'no_se_hizo' : 'sin_lista';
+  }
+
+  // Cuándo se contó un inventario: del primer al último producto contado
+  function tiemposDe(c, filas) {
+    const fechas = filas.map((r) => r.contado_fecha).filter(Boolean).sort();
+    const respaldo = c.terminado || c.creado || inicioDelDia(c.fecha);
+    return { inicio: fechas[0] || respaldo, fin: fechas[fechas.length - 1] || respaldo };
+  }
+
   async function semana(usuario, { sucursal_id, desde } = {}) {
     soloJefe(usuario);
     const sucursales = await sucursalesActivas();
     const sucursal = Number(sucursal_id) ? await sucursalValida(sucursal_id) : sucursales[0];
     if (!sucursal) throw new ErrorApp('No hay sucursales');
     const hoy = diaDe();
+    const estaSemana = lunesDe(hoy);
+    // Lo que se quedó abierto de semanas que ya pasaron se cierra antes de revisarlo
+    await cerrarAnteriores(sucursal.id, estaSemana);
     const lunes = lunesDe(diaValido(desde) || hoy);
     const domingo = sumarDias(lunes, 6);
-    const { hora_tarde } = await configDe(sucursal.id);
-    const [{ data: deLaSemana }, { data: anteriores }, revision] = await Promise.all([
-      consultar(sb().from('conteos').select('*').eq('sucursal_id', sucursal.id).gte('fecha', lunes).lte('fecha', domingo)
+    const primera = sumarDias(lunes, -7 * (SEMANAS_EN_LA_HOJA - 1));
+    const [{ data: deLasSemanas }, { data: anteriores }, revision, listaDesde] = await Promise.all([
+      consultar(sb().from('conteos').select('*').eq('sucursal_id', sucursal.id).eq('turno', 'semana').gte('fecha', primera).lte('fecha', lunes)
         .gt('productos', 0).neq('estado', 'cancelado').order('fecha').order('id')),
-      consultar(sb().from('conteos').select('*').eq('sucursal_id', sucursal.id).lt('fecha', lunes)
-        .gt('productos', 0).neq('estado', 'cancelado').order('fecha', { ascending: false }).order('id', { ascending: false }).limit(1)),
+      // El último inventario que se contó antes de esta semana: desde ahí se ve quién cobró
+      consultar(sb().from('conteos').select('*').eq('sucursal_id', sucursal.id).lt('fecha', lunes).neq('turno', 'completo')
+        .gt('contados', 0).neq('estado', 'cancelado').order('fecha', { ascending: false }).order('id', { ascending: false }).limit(1)),
       revisionDeSemana(sucursal.id, lunes),
+      listaDesdeDe(sucursal.id),
     ]);
+    const conteos = deLasSemanas || [];
     const previo = (anteriores || [])[0] || null;
-    const todos = [...(previo ? [previo] : []), ...(deLaSemana || [])];
     const renglones = [];
-    for (const lote of lotes(idsValidos(todos.map((c) => c.id)), 40)) {
+    for (const lote of lotes(idsValidos(conteos.map((c) => c.id)), 40)) {
       renglones.push(...await todas(() => sb().from('conteo_detalle').select('*').in('conteo_id', lote).order('id')));
     }
-    const porConteo = new Map(todos.map((c) => [Number(c.id), []]));
+    const porConteo = new Map(conteos.map((c) => [Number(c.id), []]));
     for (const r of renglones) porConteo.get(Number(r.conteo_id))?.push(r);
-    // Cuándo se contó: del primer al último producto contado
-    const tiempos = (c) => {
-      const fechas = (porConteo.get(Number(c.id)) || []).map((r) => r.contado_fecha).filter(Boolean).sort();
-      const respaldo = c.terminado || c.creado || inicioDelDia(c.fecha);
-      return { inicio: fechas[0] || respaldo, fin: fechas[fechas.length - 1] || respaldo };
-    };
-    const ordenados = (deLaSemana || []).map((c) => ({ c, ...tiempos(c) })).sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
-    let anterior = previo ? tiempos(previo).fin : null;
-    for (const o of ordenados) {
-      o.desde = anterior;
-      anterior = o.fin;
-    }
-    // Quién cobró entre un conteo y el siguiente
-    let ventas = null;
-    if (ordenados.length) {
-      try {
-        const inicioVentas = ordenados[0].desde || inicioDelDia(lunes);
-        const finVentas = ordenados[ordenados.length - 1].inicio;
-        ventas = await todas(() => sb().from('ventas').select('usuario_id,fecha,cancelada').eq('sucursal_id', sucursal.id)
-          .gt('fecha', inicioVentas).lte('fecha', finVentas).order('fecha'));
-      } catch {
-        ventas = null; // sin las ventas en la central, la revisión sale igual sin "quién cobró"
+    const actual = conteos.find((c) => c.fecha === lunes) || null;
+    const filasActual = actual ? porConteo.get(Number(actual.id)) || [] : [];
+    const contadoActual = filasActual.some((r) => r.contado != null);
+
+    // Quién cobró desde que se terminó de contar el inventario anterior hasta que se empezó el de esta semana
+    let periodoDesde = null;
+    let cobraron = null;
+    let ventasDisponibles = true;
+    if (contadoActual) {
+      if (previo) {
+        const { data: ultimo } = await consultar(sb().from('conteo_detalle').select('contado_fecha').eq('conteo_id', Number(previo.id))
+          .not('contado_fecha', 'is', null).order('contado_fecha', { ascending: false }).limit(1));
+        periodoDesde = (ultimo && ultimo[0] && ultimo[0].contado_fecha) || previo.terminado || previo.creado || null;
       }
-    }
-    const usuarios = [
-      ...renglones.map((r) => r.contado_por),
-      ...todos.map((c) => c.terminado_por),
-      ...(ventas || []).map((v) => v.usuario_id),
-      revision ? revision.usuario_id : null,
-    ];
-    const n = await nombres({ sucursales: [sucursal.id], usuarios });
-    const instante = (texto) => new Date(texto).getTime();
-    const conteos = ordenados.map(({ c, inicio, fin, desde: periodoDesde }) => {
-      const filas = porConteo.get(Number(c.id)) || [];
-      let cobraron = null;
-      if (ventas) {
+      try {
+        const { inicio } = tiemposDe(actual, filasActual);
+        const ventas = await todas(() => sb().from('ventas').select('usuario_id,fecha,cancelada').eq('sucursal_id', sucursal.id)
+          .gt('fecha', periodoDesde || inicioDelDia(lunes)).lte('fecha', inicio).order('fecha'));
         const cuenta = new Map();
         for (const v of ventas) {
           if (v.cancelada === true || Number(v.cancelada) === 1) continue;
-          const t = instante(v.fecha);
-          if ((periodoDesde && t <= instante(periodoDesde)) || t > instante(inicio)) continue;
           const quien = Number(v.usuario_id) || 0;
           cuenta.set(quien, (cuenta.get(quien) || 0) + 1);
         }
-        cobraron = [...cuenta].map(([id, num]) => ({ usuario: id ? n.usuario(id) : 'Sin usuario', ventas: num })).sort((a, b) => b.ventas - a.ventas);
+        cobraron = [...cuenta].map(([id, ventasHechas]) => ({ usuario_id: id, ventas: ventasHechas }));
+      } catch {
+        ventasDisponibles = false; // sin las ventas en la central, la revisión sale igual sin "quién cobró"
       }
-      return {
-        id: Number(c.id),
-        fecha: c.fecha,
-        turno: turnoDe(c),
-        titulo: tituloConteo(c),
-        estado: c.estado,
-        nota: c.nota || '',
-        inicio,
-        fin,
-        hora: horaDe(new Date(inicio)),
-        periodo_desde: periodoDesde,
-        contaron: [...new Set(filas.filter((r) => r.contado_por != null).map((r) => n.usuario(r.contado_por)))],
-        cobraron,
-        ...totales(filas),
-      };
+    }
+    const n = await nombres({
+      sucursales: [sucursal.id],
+      usuarios: [
+        ...renglones.map((r) => r.contado_por),
+        ...conteos.map((c) => c.terminado_por),
+        ...(cobraron || []).map((v) => v.usuario_id),
+        revision ? revision.usuario_id : null,
+      ],
     });
-    // Los productos (renglones de la hoja), con lo que se contó en cada conteo
+
+    // Las columnas: las 3 semanas anteriores y la que se revisa (la última)
+    const semanas = [];
+    for (let i = SEMANAS_EN_LA_HOJA - 1; i >= 0; i -= 1) {
+      const desdeSemana = sumarDias(lunes, -7 * i);
+      const c = conteos.find((x) => x.fecha === desdeSemana) || null;
+      const filas = c ? porConteo.get(Number(c.id)) || [] : [];
+      const estado = estadoDeSemana(desdeSemana, c, filas, { estaSemana, listaDesde });
+      const columna = { desde: desdeSemana, hasta: sumarDias(desdeSemana, 6), estado, conteo: null };
+      if (c && (estado === 'hecho' || estado === 'contando')) {
+        columna.conteo = {
+          id: Number(c.id),
+          estado: c.estado,
+          nota: c.nota || '',
+          ...tiemposDe(c, filas),
+          contaron: [...new Set(filas.filter((r) => r.contado_por != null).map((r) => n.usuario(r.contado_por)))],
+          terminador: c.terminado_por == null ? '' : n.usuario(c.terminado_por),
+          ...totales(filas),
+        };
+      }
+      semanas.push(columna);
+    }
+    const ultima = semanas[semanas.length - 1];
+
+    // Los productos (renglones de la hoja), con lo que se contó cada semana
     const productos = new Map();
-    for (const { c } of ordenados) {
-      for (const r of porConteo.get(Number(c.id)) || []) {
+    for (const col of semanas) {
+      if (!col.conteo) continue;
+      for (const r of porConteo.get(col.conteo.id) || []) {
         const id = Number(r.producto_id);
         if (!productos.has(id)) {
           productos.set(id, { producto_id: id, descripcion: r.descripcion, departamento: r.departamento || '', codigo_barras: r.codigo_barras || null, celdas: {} });
         }
-        const p = productos.get(id);
         const estado = estadoCelda(r);
-        p.celdas[Number(c.id)] = {
+        const conDiferencia = estado === 'faltan' || estado === 'sobran';
+        productos.get(id).celdas[col.conteo.id] = {
           estado,
           contado: r.contado == null ? null : r2(r.contado),
           sistema: r.existencia_sistema == null ? null : r2(r.existencia_sistema),
-          diferencia: estado === 'faltan' || estado === 'sobran' ? r2(r.diferencia) : 0,
-          valor: estado === 'faltan' || estado === 'sobran' ? r2((Number(r.diferencia) || 0) * (Number(r.costo) || 0)) : 0,
+          diferencia: conDiferencia ? r2(r.diferencia) : 0,
+          valor: conDiferencia ? r2((Number(r.diferencia) || 0) * (Number(r.costo) || 0)) : 0,
           primer_conteo: r.primer_conteo == null ? null : r2(r.primer_conteo),
           motivo: r.motivo || '',
           contador: r.contado_por == null ? '' : n.usuario(r.contado_por),
+          fecha: r.contado_fecha || null,
           hora: r.contado_fecha ? horaDe(new Date(r.contado_fecha)) : '',
         };
       }
     }
+    const idActual = ultima.conteo ? ultima.conteo.id : null;
     const filasProductos = [...productos.values()].sort(porDepartamento).map((p) => {
       const celdas = Object.values(p.celdas);
+      const deEsta = idActual ? p.celdas[idActual] : null;
       return {
         ...p,
-        diferencia_semana: r2(celdas.reduce((t, x) => t + (Number(x.diferencia) || 0), 0)),
-        valor_semana: r2(celdas.reduce((t, x) => t + (Number(x.valor) || 0), 0)),
+        // Lo de la semana que se revisa
+        diferencia_semana: deEsta ? deEsta.diferencia : 0,
+        valor_semana: deEsta ? deEsta.valor : 0,
+        // Lo de las 4 semanas de la hoja: si le falta seguido
+        diferencia_total: r2(celdas.reduce((t, x) => t + (Number(x.diferencia) || 0), 0)),
+        valor_total: r2(celdas.reduce((t, x) => t + (Number(x.valor) || 0), 0)),
+        semanas_con_diferencia: celdas.filter((x) => x.estado === 'faltan' || x.estado === 'sobran').length,
       };
     });
-    // Desde cuándo tiene lista esta farmacia (su primer conteo o el primer producto de su lista): un turno sin conteo
-    // antes de eso no es que no se hiciera, no había nada que contar ('sin_lista', no cuenta como turno sin hacer)
-    const [{ data: primerConteo }, { data: primerEnLista }] = await Promise.all([
-      consultar(sb().from('conteos').select('fecha').eq('sucursal_id', Number(sucursal.id)).gt('productos', 0).neq('turno', 'completo').order('fecha').limit(1)),
-      consultar(sb().from('conteo_lista').select('agregado').eq('sucursal_id', Number(sucursal.id)).order('agregado').limit(1)),
-    ]);
-    const tieneLista = Boolean(primerEnLista && primerEnLista.length);
-    const listaDesde = [primerConteo && primerConteo[0] && primerConteo[0].fecha, tieneLista ? diaDe(new Date(primerEnLista[0].agregado)) : null]
-      .filter(Boolean).sort()[0] || null;
-    // Los dos turnos de cada día: cuáles se hicieron y cuáles no
-    const ahora = horaDe();
-    const turnos = [];
-    for (let i = 0; i < 7; i += 1) {
-      const dia = sumarDias(lunes, i);
-      for (const turno of ['manana', 'tarde']) {
-        const hecho = conteos.find((x) => x.fecha === dia && x.turno === turno && x.contados > 0);
-        let estado = 'por_venir';
-        if (hecho) estado = 'hecho';
-        else if (dia < hoy || (dia === hoy && turno === 'manana' && ahora >= hora_tarde)) {
-          const huboConteo = conteos.some((x) => x.fecha === dia && x.turno === turno);
-          estado = !huboConteo && (!listaDesde || dia < listaDesde) ? 'sin_lista' : 'no_se_hizo';
-        }
-        else if (dia === hoy) estado = 'pendiente';
-        turnos.push({ fecha: dia, turno, titulo: TURNOS[turno], estado, conteo_id: hecho ? hecho.id : null });
-      }
-    }
-    const suma = (campo) => r2(conteos.reduce((t, x) => t + (Number(x[campo]) || 0), 0));
+    const conConteo = semanas.filter((s) => s.conteo);
+    const suma = (campo) => r2(conConteo.reduce((t, s) => t + (Number(s.conteo[campo]) || 0), 0));
     return {
       sucursal_id: sucursal.id,
       sucursal: sucursal.nombre,
@@ -1435,41 +1455,53 @@ export function crearSupervision({
       desde: lunes,
       hasta: domingo,
       hoy,
-      hora_tarde,
-      conteos,
+      esta_semana: estaSemana,
+      estado: ultima.estado,
+      // El inventario de la semana que se revisa (null si no se contó)
+      conteo: ultima.conteo ? {
+        ...ultima.conteo,
+        periodo_desde: periodoDesde,
+        cobraron: cobraron && cobraron
+          .map((v) => ({ usuario: v.usuario_id ? n.usuario(v.usuario_id) : 'Sin usuario', ventas: v.ventas }))
+          .sort((a, b) => b.ventas - a.ventas),
+      } : null,
+      semanas,
       productos: filasProductos,
-      turnos,
-      ventas_disponibles: Boolean(ventas) || !ordenados.length,
-      totales: {
-        conteos: conteos.length,
-        turnos_hechos: turnos.filter((t) => t.estado === 'hecho').length,
-        turnos_sin_hacer: turnos.filter((t) => t.estado === 'no_se_hizo').length,
+      ventas_disponibles: ventasDisponibles,
+      totales: totales(contadoActual ? filasActual : []),
+      // Las 4 semanas de la hoja
+      totales_hoja: {
+        semanas_hechas: semanas.filter((s) => s.estado === 'hecho').length,
+        semanas_sin_hacer: semanas.filter((s) => s.estado === 'no_se_hizo').length,
         piezas_faltan: suma('piezas_faltan'),
         piezas_sobran: suma('piezas_sobran'),
         faltante: suma('faltante'),
         sobrante: suma('sobrante'),
-        con_diferencia: conteos.reduce((t, x) => t + x.con_diferencia, 0),
-        contados: conteos.reduce((t, x) => t + x.contados, 0),
       },
       revisada: revision ? { por: revision.usuario_id == null ? '' : n.usuario(revision.usuario_id), fecha: revision.fecha } : null,
     };
   }
 
-  // El jefe marca la semana como revisada (queda en el registro de cambios)
+  // El jefe marca la semana como revisada (queda en el registro de cambios), cuando ya se terminó de contar
   async function revisarSemana(usuario, { sucursal_id, semana: dia } = {}) {
     soloJefe(usuario);
     const hoja = await semana(usuario, { sucursal_id, desde: dia });
+    if (hoja.estado === 'contando') {
+      throw new ErrorApp('Todavía están contando el inventario de esa semana: márcala como revisada cuando lo terminen (si no, se cierra solo al terminar la semana)',
+        { codigo: 'SIGUEN_CONTANDO' });
+    }
+    if (hoja.estado !== 'hecho') throw new ErrorApp('Esa semana no se contó el inventario: no hay nada que revisar', { codigo: 'SIN_INVENTARIO' });
+    if (hoja.revisada) return hoja;
     const t = hoja.totales;
-    const formato = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' });
     const fecha = new Date().toISOString();
     await anotarCambio({
       usuario,
       sucursal_id: hoja.sucursal_id,
       tipo: 'inventario_revisado',
-      descripcion: `${hoja.sucursal}: semana del ${formato(hoja.desde)} al ${formato(hoja.hasta)} revisada`
-        + ` (${t.turnos_hechos} de 14 turnos contados${t.turnos_sin_hacer ? `, ${t.turnos_sin_hacer} sin hacer` : ''}`
-        + `; faltaron ${t.piezas_faltan} pieza(s), $${t.faltante.toFixed(2)}; sobraron ${t.piezas_sobran}, $${t.sobrante.toFixed(2)})`,
-      detalle: { semana: hoja.desde, ...t },
+      descripcion: `${hoja.sucursal}: semana del ${fechaCorta(hoja.desde)} al ${fechaCorta(hoja.hasta)} revisada`
+        + ` (${t.contados} de ${t.productos} productos contados; faltaron ${t.piezas_faltan} pieza(s), $${t.faltante.toFixed(2)}`
+        + `; sobraron ${t.piezas_sobran}, $${t.sobrante.toFixed(2)})`,
+      detalle: { semana: hoja.desde, conteo_id: hoja.conteo.id, ...t },
     });
     return { ...hoja, revisada: { por: usuario.nombre || '', fecha } };
   }
@@ -1509,7 +1541,7 @@ export function crearSupervision({
     soloJefe(usuario, 'Solo el jefe cancela un inventario completo');
     const c = await conteoPorId(conteoId);
     if (!c) throw new ErrorApp('Conteo no encontrado', { status: 404 });
-    if (turnoDe(c) !== 'completo') throw new ErrorApp('Solo se cancela un inventario completo; los de cada turno se terminan solos');
+    if (turnoDe(c) !== 'completo') throw new ErrorApp('Solo se cancela un inventario completo; el de cada semana se cierra solo al terminar la semana');
     const { data } = await consultar(sb().from('conteos').update({ estado: 'cancelado', nota: `Lo canceló ${usuario.nombre || 'el jefe'}`, updated_at: new Date().toISOString() })
       .eq('id', Number(c.id)).eq('estado', 'abierto').select('*'));
     if (!data || !data.length) throw new ErrorApp('Este inventario ya no está abierto; actualiza la pantalla', { codigo: 'CONTEO_CERRADO' });
@@ -1528,15 +1560,29 @@ export function crearSupervision({
     const sucursales = await sucursalesActivas();
     const sucursal = sucursales.find((s) => s.id === Number(sucursal_id)) || sucursales[0];
     if (!sucursal) throw new ErrorApp('No hay sucursales activas');
-    const [productos, config, abierto] = await Promise.all([productosDeLista(sucursal.id), configDe(sucursal.id), completoAbierto(sucursal.id)]);
+    const lunes = lunesDe(diaDe());
+    const [productos, abierto, { data: deEstaSemana }] = await Promise.all([
+      productosDeLista(sucursal.id),
+      completoAbierto(sucursal.id),
+      consultar(sb().from('conteos').select('id,estado,productos').eq('sucursal_id', sucursal.id).eq('turno', 'semana').eq('fecha', lunes).limit(1)),
+    ]);
+    const actual = deEstaSemana && deEstaSemana[0] && Number(deEstaSemana[0].productos) > 0 ? deEstaSemana[0] : null;
     return {
       sucursal_id: sucursal.id,
       sucursal: sucursal.nombre,
       sucursales: sucursales.map((s) => ({ id: s.id, nombre: s.nombre })),
-      hora_tarde: config.hora_tarde,
       total: productos.length,
       // Unos 30 segundos por producto (escanear, contar estante y bodega)
-      minutos_por_turno: Math.ceil(productos.length / 2),
+      minutos: Math.ceil(productos.length / 2),
+      // El inventario de esta semana se arma con la lista la primera vez que la farmacia abre Contar: lo que se
+      // cambie en la lista después de eso entra en el de la semana siguiente
+      semana: {
+        desde: lunes,
+        hasta: sumarDias(lunes, 6),
+        armado: Boolean(actual),
+        estado: actual ? actual.estado : null,
+        productos: actual ? Number(actual.productos) : 0,
+      },
       productos: productos.map((p) => ({ producto_id: Number(p.id), codigo_barras: p.codigo_barras || null, descripcion: p.descripcion, departamento: p.departamento || '' })),
       completo: abierto ? await resumenConteo(abierto, { conTotales: true }) : null,
     };
@@ -1643,45 +1689,17 @@ export function crearSupervision({
     return listasDeProducto(usuario, producto_id);
   }
 
-  // A qué hora empieza el turno de la tarde en cada farmacia y cuántos productos tiene su lista
-  async function configuracion(usuario) {
-    soloJefe(usuario);
-    const [sucursales, { data }] = await Promise.all([
-      sucursalesActivas(),
-      consultar(sb().from('conteo_config').select('sucursal_id,hora_tarde')),
-    ]);
-    const horas = new Map((data || []).map((f) => [Number(f.sucursal_id), horaValida(f.hora_tarde)]));
-    const salida = [];
-    for (const s of sucursales) {
-      salida.push({ sucursal_id: s.id, sucursal: s.nombre, hora_tarde: horas.get(s.id) || HORA_TARDE, productos_en_lista: await cuantosEnLista(s.id) });
-    }
-    return salida;
-  }
-
-  async function guardarConfiguracion(usuario, { sucursal_id, hora_tarde } = {}) {
-    soloJefe(usuario);
-    const hora = horaValida(hora_tarde);
-    if (!hora) throw new ErrorApp('Escribe la hora en que empieza el turno de la tarde, por ejemplo 14:00');
-    const s = await sucursalValida(sucursal_id);
-    const anterior = (await configDe(s.id)).hora_tarde;
-    await consultar(sb().from('conteo_config').upsert({ sucursal_id: s.id, hora_tarde: hora, updated_at: new Date().toISOString() }, { onConflict: 'sucursal_id' }));
-    if (anterior !== hora) {
-      await anotarCambio({
-        usuario, sucursal_id: s.id, tipo: 'conteo_config',
-        descripcion: `${s.nombre}: el turno de la tarde del inventario empieza a las ${hora} (antes ${anterior})`,
-        detalle: { antes: anterior, despues: hora },
-      });
-    }
-    return configuracion(usuario);
-  }
-
   // ---------- Inicio del jefe ----------
   async function inicio(usuario, { fresco = false } = {}) {
     soloJefe(usuario);
     const hoy = diaDe();
-    const [datos, conteosHoy, completos, porAutorizar, alertas, ventas] = await Promise.all([
+    const lunes = lunesDe(hoy);
+    const pasada = sumarDias(lunes, -7);
+    // Lo que se quedó abierto de semanas que ya pasaron se cierra solo, con lo que se contó
+    await cerrarAnteriores(null, lunes).catch((error) => registrar('No se pudieron cerrar los inventarios de semanas pasadas:', error.message));
+    const [datos, semanales, completos, porAutorizar, alertas, ventas] = await Promise.all([
       datosInventario({ fresco }),
-      consultar(sb().from('conteos').select('*').eq('fecha', hoy)),
+      consultar(sb().from('conteos').select('*').eq('turno', 'semana').gte('fecha', pasada).lte('fecha', lunes)),
       consultar(sb().from('conteos').select('*').eq('turno', 'completo').eq('estado', 'abierto')),
       listarConteos(usuario, { estado: 'por_autorizar', limite: 20 }),
       listarCambios(usuario, { grupo: 'alertas', limite: 15 }),
@@ -1689,7 +1707,7 @@ export function crearSupervision({
       ventasHoy ? ventasHoy().catch(() => null) : null,
     ]);
     const vistos = new Set();
-    const conteos = [...(conteosHoy.data || []), ...(completos.data || [])]
+    const conteos = [...(semanales.data || []), ...(completos.data || [])]
       .filter((c) => Number(c.productos) > 0 && !vistos.has(Number(c.id)) && vistos.add(Number(c.id)));
     const detalle = [];
     for (const lote of lotes(idsValidos(conteos.map((c) => c.id)), 40)) {
@@ -1697,27 +1715,31 @@ export function crearSupervision({
     }
     const n = await nombres({ sucursales: conteos.map((c) => c.sucursal_id) });
     const resumen = (c) => (c ? conteoParaMostrar(c, detalle.filter((d) => Number(d.conteo_id) === Number(c.id)), n, { conRenglones: false, conTotales: true }) : null);
-    const sucursales = [];
-    for (const s of resumirInventario(datos)) {
+    const sucursales = await Promise.all(resumirInventario(datos).map(async (s) => {
       const deLaSucursal = conteos.filter((c) => Number(c.sucursal_id) === s.sucursal_id);
-      const deHoy = (turno) => deLaSucursal.find((c) => c.fecha === hoy && turnoDe(c) === turno) || null;
-      const { hora_tarde: horaTarde } = await configDe(s.sucursal_id);
-      const turnos = {
-        manana: resumen(deHoy('manana')),
-        tarde: resumen(deHoy('tarde')),
-        completo: resumen(deLaSucursal.find((c) => turnoDe(c) === 'completo' && c.estado === 'abierto')),
-        en_lista: await cuantosEnLista(s.sucursal_id),
-        // El turno que va ahorita: si ya es la tarde y nadie contó la mañana, la mañana ya no se hizo
-        turno_ahora: horaDe() < horaTarde ? 'manana' : 'tarde',
+      const deLaSemana = (dia) => resumen(deLaSucursal.find((c) => turnoDe(c) === 'semana' && c.fecha === dia) || null);
+      const [enLista, listaDesde] = await Promise.all([cuantosEnLista(s.sucursal_id), listaDesdeDe(s.sucursal_id)]);
+      const anterior = deLaSemana(pasada);
+      const inventario = {
+        desde: lunes,
+        hasta: sumarDias(lunes, 6),
+        en_lista: enLista,
+        conteo: deLaSemana(lunes),
+        // La semana pasada: si no se contó o se quedó a medias, el jefe lo ve en el inicio
+        anterior,
+        anterior_estado: anterior && anterior.contados
+          ? (anterior.contados < anterior.productos ? 'incompleto' : 'hecho')
+          : listaDesde && listaDesde <= sumarDias(pasada, 6) ? 'no_se_hizo' : 'sin_lista',
+        completo: resumen(deLaSucursal.find((c) => turnoDe(c) === 'completo' && c.estado === 'abierto') || null),
       };
-      sucursales.push({
+      return {
         ...s,
         ventas_hoy: ventas ? ventas.get(s.sucursal_id) || null : null,
-        inventario_hoy: turnos,
-        // Lo último de hoy (para las pantallas que solo muestran uno)
-        conteo_hoy: turnos.tarde || turnos.manana || resumen(deHoy('dia')),
-      });
-    }
+        inventario_semana: inventario,
+        // Los celulares con la versión anterior muestran un solo inventario
+        conteo_hoy: inventario.conteo,
+      };
+    }));
     return {
       hoy,
       inventario_leido: datos.leido,
@@ -1749,8 +1771,6 @@ export function crearSupervision({
     listarConteos: protegido(listarConteos),
     cargarConteo: protegido(cargarConteo),
     autorizar: protegido(autorizar),
-    configuracion: protegido(configuracion),
-    guardarConfiguracion: protegido(guardarConfiguracion),
     lista: protegido(lista),
     agregarALista: protegido(agregarALista),
     quitarDeLista: protegido(quitarDeLista),

@@ -1,8 +1,8 @@
 // Lo del jefe en esta computadora (movimientos, registro de cambios, inventario de las sucursales e
-// inventario del día) con las mismas reglas que el celular: el código vive en
+// inventario de la semana) con las mismas reglas que el celular: el código vive en
 // supabase/functions/movil/supervision.mjs y aquí se conecta con la central y el inventario.
 // Sin conexión con la central (o sin Supabase), los movimientos y los cambios se leen de lo que
-// tiene esta computadora; el inventario del día y el resumen de sucursales necesitan la central.
+// tiene esta computadora; el inventario de la semana y el resumen de sucursales necesitan la central.
 const db = require('./db');
 const inventario = require('./inventario');
 const bitacora = require('./bitacora');
@@ -57,7 +57,7 @@ function sucursalDeMovimientos(usuario, pedida) {
 
 const PREFIJOS_CLASE = {
   apoyo: ['Apoyo folio', 'Cancelación del apoyo'],
-  conteo: ['Conteo físico', 'Inventario del día', 'Inventario de la mañana', 'Inventario de la tarde', 'Inventario completo'],
+  conteo: ['Conteo físico', 'Inventario de la semana', 'Inventario completo', 'Inventario del día', 'Inventario de la mañana', 'Inventario de la tarde'],
   cancelacion: ['Cancelación de la venta'],
   devolucion: ['Devolución de la venta'],
   recepcion: ['Recepción de mercancía'],

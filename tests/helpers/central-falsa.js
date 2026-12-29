@@ -137,13 +137,13 @@ CREATE TABLE bitacora (
   CONSTRAINT bitacora_clave_key UNIQUE (clave));
 CREATE TABLE conteos (
   id INTEGER PRIMARY KEY AUTOINCREMENT, sucursal_id INTEGER NOT NULL REFERENCES sucursales(id), fecha TEXT NOT NULL,
-  turno TEXT NOT NULL DEFAULT 'dia' CHECK (turno IN ('dia', 'manana', 'tarde', 'completo')), departamento TEXT NOT NULL DEFAULT '',
+  turno TEXT NOT NULL DEFAULT 'dia' CHECK (turno IN ('dia', 'manana', 'tarde', 'completo', 'semana')), departamento TEXT NOT NULL DEFAULT '',
   estado TEXT NOT NULL DEFAULT 'abierto' CHECK (estado IN ('abierto', 'por_autorizar', 'cerrado', 'cancelado')),
   productos INTEGER NOT NULL DEFAULT 0, contados INTEGER NOT NULL DEFAULT 0, sin_diferencia INTEGER NOT NULL DEFAULT 0,
   nota TEXT NOT NULL DEFAULT '', creado TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
   terminado TEXT, terminado_por INTEGER, cerrado TEXT, cerrado_por INTEGER,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')));
-CREATE UNIQUE INDEX conteos_turno_unico ON conteos (sucursal_id, fecha, turno) WHERE turno IN ('dia', 'manana', 'tarde');
+CREATE UNIQUE INDEX conteos_turno_unico ON conteos (sucursal_id, fecha, turno) WHERE turno IN ('dia', 'manana', 'tarde', 'semana');
 CREATE TABLE conteo_detalle (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   conteo_id INTEGER NOT NULL REFERENCES conteos(id) ON DELETE CASCADE,

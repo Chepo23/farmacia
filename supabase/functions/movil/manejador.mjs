@@ -8,7 +8,7 @@
 //
 // Este archivo no depende de Deno ni de Node: recibe el cliente de Supabase ya creado y usa
 // Web Crypto, así se prueba en Node con la central falsa y se publica tal cual en Supabase.
-// Lo del jefe (movimientos, cambios, inventario de las sucursales e inventario del día) vive en
+// Lo del jefe (movimientos, cambios, inventario de las sucursales e inventario de la semana) vive en
 // supervision.mjs, que también usa el servidor de cada computadora.
 import {
   codigoEnPiezas, crearSupervision, describirCambiosProducto, preciosDudosos, cambiaronPrecios, juntarCambiosProducto, textoConflicto, ZONA_HORARIA,
@@ -1175,10 +1175,9 @@ export function crearManejador({
   ruta('POST', /^\/api\/gastos-central$/, async ({ usuario, cuerpo }) => gastos.agregar(usuario, cuerpo || {}, { origen: 'celular' }));
   ruta('POST', /^\/api\/gastos-central\/(\d+)\/cancelar$/, async ({ usuario, params, cuerpo }) => gastos.cancelar(usuario, params[0], cuerpo || {}, { origen: 'celular' }));
 
-  // ---------- Inventario (lista del jefe, turnos de mañana y tarde, inventario completo) ----------
+  // ---------- Inventario (lista del jefe, una vez por semana, inventario completo) ----------
+  // "hoy" es el inventario que toca ahora: el de esta semana
   ruta('GET', /^\/api\/conteos\/hoy$/, async ({ usuario, url }) => supervision.conteoDeHoy(usuario, parametros(url)));
-  ruta('GET', /^\/api\/conteos\/config$/, async ({ usuario }) => supervision.configuracion(usuario));
-  ruta('PUT', /^\/api\/conteos\/config$/, async ({ usuario, cuerpo }) => supervision.guardarConfiguracion(usuario, cuerpo));
   ruta('GET', /^\/api\/conteos\/lista$/, async ({ usuario, url }) => supervision.lista(usuario, parametros(url)));
   ruta('POST', /^\/api\/conteos\/lista$/, async ({ usuario, cuerpo }) => supervision.agregarALista(usuario, cuerpo));
   ruta('POST', /^\/api\/conteos\/lista\/quitar$/, async ({ usuario, cuerpo }) => supervision.quitarDeLista(usuario, cuerpo));

@@ -8,9 +8,9 @@
  * La configuración va fuera de git (lleva RFC y teléfonos): cada farmacia con su archivo de Eleventa.
  *   { "farmacias": [
  *       { "nombre": "Nuevo León", "archivo": "C:\\…\\RESPALDO NUEVO LEON.fdb", "sucursal_id": 1, "central": true,
- *         "rfc": "…", "hora_tarde": "16:00" },
+ *         "rfc": "…" },
  *       { "nombre": "Libertad", "archivo": "C:\\…\\libertad.fdb", "crear": "Sucursal Libertad y 47",
- *         "direccion": "…", "telefono": "…", "rfc": "…", "hora_tarde": "13:00" }        ← sin sucursal_id: se crea
+ *         "direccion": "…", "telefono": "…", "rfc": "…" }        ← sin sucursal_id: se crea
  *   ] }
  *
  * Qué hace, en este orden (antes guarda un respaldo de la central en respaldos\):
@@ -19,8 +19,7 @@
  *     No toca: usuarios, farmacias, departamentos, productos, la lista del inventario ni los celulares.
  *     Las computadoras ya registradas (cajas) se quedan, para que sigan subiendo sus ventas; con
  *     --borrar-cajas también se borran (solo la primera vez: la única era la laptop de pruebas).
- *  2. Farmacias: crea las que faltan y les pone dirección, teléfono y RFC (los del ticket) y la hora en que
- *     empieza la tarde.
+ *  2. Farmacias: crea las que faltan y les pone dirección, teléfono y RFC (los del ticket).
  *  3. Productos nuevos: los que no están en el sistema y en alguna farmacia se movieron en el último año o
  *     tienen piezas. Con los datos de la central (su Eleventa); si ahí no está, los de su farmacia.
  *  4. Precios: costo, venta y mayoreo como en el Eleventa de la central (todas las farmacias igual).
@@ -219,7 +218,6 @@ async function leerCentral(supabase) {
     .select('id,codigo_barras,descripcion,departamento,precio_costo,precio_venta,precio_mayoreo,usa_inventario,activo').order('id'));
   const sucursales = (await consultar(sb().from('sucursales').select('*').order('id'))).data || [];
   const departamentos = await todas(() => sb().from('departamentos').select('id,nombre,activo').order('id'));
-  const horas = (await consultar(sb().from('conteo_config').select('sucursal_id,hora_tarde'))).data || [];
   const operacion = {};
   for (const [tabla] of TABLAS_OPERACION) {
     // Una tabla que la central todavía no tiene (por ejemplo, gastos antes de actualizarla) no se limpia
@@ -232,7 +230,7 @@ async function leerCentral(supabase) {
   const demanda = await sb().from('demanda_historica').select('sucursal_id', { count: 'exact', head: true });
   const conRfc = await sb().from('sucursales').select('rfc').limit(1);
   return {
-    productos, sucursales, departamentos, horas, operacion, inventario_con_piezas: conPiezas || 0,
+    productos, sucursales, departamentos, operacion, inventario_con_piezas: conPiezas || 0,
     estructura_lista: !demanda.error && !conRfc.error,
   };
 }
@@ -337,7 +335,6 @@ function planear({ farmacias, central, borrarCajas = false }) {
       sucursal_id: sucursal ? Number(sucursal.id) : null,
       crear: sucursal ? null : f.crear,
       datos,
-      hora_tarde: f.hora_tarde || null,
       copia_de: f.copiaDe,
       propio_desde: f.propioDesde,
       movimientos_propios: f.analisis.movimientosPropios,
@@ -371,7 +368,6 @@ function resumir(plan) {
       farmacia: f.nombre,
       ...(f.crear ? { se_crea: f.crear } : { sucursal_id: f.sucursal_id }),
       ...(Object.keys(f.datos).length ? { datos_del_ticket: f.datos } : {}),
-      ...(f.hora_tarde ? { la_tarde_empieza: f.hora_tarde } : {}),
       historial_propio: f.copia_de ? `desde ${f.propio_desde} (antes era copia de ${f.copia_de})` : `desde ${f.propio_desde}`,
       ultimo_movimiento: f.ultimo_movimiento,
       existencia: {
@@ -446,9 +442,6 @@ async function aplicarPlan(supabase, plan, { alAvanzar = () => {} } = {}) {
     } else if (Object.keys(f.datos).length) {
       await consultar(sb().from('sucursales').update({ ...f.datos, updated_at: ahora() }).eq('id', f.sucursal_id));
       hecho.farmacias.push(`${f.nombre}: ${Object.keys(f.datos).join(', ')}`);
-    }
-    if (f.hora_tarde) {
-      await consultar(sb().from('conteo_config').upsert({ sucursal_id: f.sucursal_id, hora_tarde: f.hora_tarde, updated_at: ahora() }, { onConflict: 'sucursal_id' }));
     }
   }
 

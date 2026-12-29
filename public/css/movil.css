@@ -477,7 +477,7 @@ body.sin-vincular .m-nav, body.sin-vincular .m-instalar-aviso, body.sin-vincular
 .m-dato.alerta b { color: var(--danger); }
 .m-botones-fila .m-boton { flex: 1; }
 
-/* ---------- Inventario del día ---------- */
+/* ---------- Inventario de la semana ---------- */
 .m-dia-tarjeta { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .m-dia-tarjeta.activa { border-color: #BFE0EC; box-shadow: 0 4px 16px rgba(8, 74, 99, 0.08); }
 .m-dia-tarjeta.hecha { background: #F7FBF8; }
@@ -485,6 +485,7 @@ body.sin-vincular .m-nav, body.sin-vincular .m-instalar-aviso, body.sin-vincular
 .m-dia-tarjeta p { font-size: 14px; color: var(--text-soft); }
 .m-dia-tarjeta .m-error-texto { color: var(--danger); font-weight: 700; }
 .m-dia-fila { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.m-dia-tarjeta .m-dia-semana { margin-top: -6px; font-size: 13px; font-weight: 700; color: var(--text-soft); }
 .m-dia-tarjeta .m-boton { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .m-dia-departamento { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: var(--sage-dark); padding: 6px 2px 0; }
 .m-dia-renglon { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }

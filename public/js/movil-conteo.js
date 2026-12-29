@@ -1,8 +1,9 @@
-// Inventario en el celular: cada farmacia cuenta en el turno de la mañana y en el de la tarde los
-// productos de su lista (la arma el jefe), ordenados por departamento. Se escanea cada uno y se escribe
+// Inventario en el celular: cada farmacia cuenta una vez por semana (de lunes a domingo, el día que pueda)
+// los productos de su lista (la arma el jefe), ordenados por departamento. Se escanea cada uno y se escribe
 // cuántas piezas hay, sin ver lo que dice el sistema. Si no cuadra se recuenta una vez; si sigue sin
-// cuadrar se anota el motivo. Al terminar, la existencia se ajusta a lo contado (así el siguiente turno
-// empieza con lo que de verdad hay) y el jefe lo revisa cada semana en la Revisión semanal.
+// cuadrar se anota el motivo. Al terminar, la existencia se ajusta a lo contado (así la semana siguiente
+// empieza con lo que de verdad hay) y el jefe lo revisa en la Revisión semanal. Si no lo terminan, el
+// domingo a medianoche se cierra solo con lo que se contó.
 // Si el jefe empezó un inventario completo (todo o un departamento), también se cuenta aquí.
 // Usa las funciones de movil.js.
 M.dia = { turno: null, completo: null, conteo: null, abierto: false, cargando: false, error: '', departamento: '' };
@@ -29,15 +30,15 @@ async function cargarDia({ silencioso = false } = {}) {
     const hoy = await api(`/api/conteos/hoy?sucursal_id=${M.sucursalId}`);
     M.dia.turno = hoy;
     M.dia.completo = hoy.completo || null;
-    // Lo que se está contando se refresca: el del turno o el inventario completo. Si cambió la farmacia o el turno (la
-    // mañana se cierra sola al empezar la tarde), lo que estaba abierto ya no es lo de ahora: se cierra aquí también.
+    // Lo que se está contando se refresca: el de la semana o el inventario completo. Si cambió la farmacia o la semana
+    // (el de la semana pasada se cierra solo el domingo a medianoche), lo que estaba abierto ya no es lo de ahora: se cierra aquí también.
     if (M.dia.abierto && M.dia.conteo) {
       const otraFarmacia = Number(M.dia.conteo.sucursal_id) !== Number(M.sucursalId);
-      const otroTurno = M.dia.conteo.turno !== 'completo' && hoy.id !== M.dia.conteo.id;
-      if (otraFarmacia || otroTurno) {
+      const otraSemana = M.dia.conteo.turno !== 'completo' && hoy.id !== M.dia.conteo.id;
+      if (otraFarmacia || otraSemana) {
         M.dia.conteo = null;
         M.dia.abierto = false;
-        if (otroTurno && !otraFarmacia) aviso('Ya empezó el otro turno: el inventario anterior se cerró solo', 'error', 8000);
+        if (otraSemana && !otraFarmacia) aviso('Ya empezó otra semana: el inventario de la semana pasada se cerró solo con lo que se contó', 'error', 8000);
       } else {
         M.dia.conteo = M.dia.conteo.turno === 'completo' ? await api(`/api/conteos/${M.dia.conteo.id}`) : hoy;
       }
@@ -51,7 +52,8 @@ async function cargarDia({ silencioso = false } = {}) {
   pintarDia();
 }
 
-// El turno cambia a la hora de la tarde: mientras se está en Contar se revisa cada minuto y al volver a la app
+// Mientras se está en Contar se revisa cada minuto y al volver a la app: lo que cuentan los otros celulares y,
+// el lunes, que ya empezó otra semana
 setInterval(() => {
   if (M.usuario && M.vista === 'contar' && !document.hidden) cargarDia({ silencioso: true });
 }, 60000);
@@ -65,8 +67,31 @@ function textoRenglonDia(r) {
   return ESTADOS_DIA[r.estado] || r.estado;
 }
 
+// 'AAAA-MM-DD' de hoy en este celular, y n días después de un día
+const hoyConteo = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const sumarDiasConteo = (dia, n) => {
+  const [a, m, d] = dia.split('-').map(Number);
+  return new Date(Date.UTC(a, m - 1, d + n)).toISOString().slice(0, 10);
+};
+// "28 dic"
+const fechaSemana = (dia) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+// "Semana del 28 dic al 3 ene"
+const textoSemana = (c) => `Semana del ${fechaSemana(c.fecha)} al ${fechaSemana(c.hasta || c.fecha)}`;
+
+// Hasta cuándo se puede contar el de la semana (el domingo a medianoche se cierra solo)
+function textoPlazo(c) {
+  const quedan = Math.round((new Date(`${c.hasta}T12:00:00`) - new Date(`${hoyConteo()}T12:00:00`)) / 86400000);
+  if (quedan <= 0) return 'Hoy es el último día: a medianoche se cierra solo con lo que se haya contado.';
+  if (quedan === 1) return 'Tienes hasta mañana domingo; después se cierra solo con lo que se haya contado.';
+  return `Tienes hasta el domingo ${fechaSemana(c.hasta)} (quedan ${quedan + 1} días, contando hoy).`;
+}
+
 function tarjetaConteo(c, accion) {
   const titulo = escaparHtml(c.titulo || 'Inventario');
+  const semanal = c.turno === 'semana' && c.hasta;
   if (c.estado === 'abierto') {
     const empezado = c.contados > 0;
     const que = c.turno === 'completo'
@@ -74,7 +99,8 @@ function tarjetaConteo(c, accion) {
       : `Toca contar ${c.productos} productos de ${escaparHtml(c.sucursal)}, ordenados por departamento.`;
     return `<div class="m-dia-tarjeta activa">
       <div class="m-dia-fila"><b>${titulo}</b><span class="m-chip enviada">${c.contados} de ${c.productos}</span></div>
-      <p>${empezado ? 'Sigue donde te quedaste.' : que}</p>
+      ${semanal ? `<small class="m-dia-semana">${escaparHtml(textoSemana(c))}</small>` : ''}
+      <p>${empezado ? 'Sigue donde te quedaste.' : que}${semanal ? ` ${escaparHtml(textoPlazo(c))}` : ''}</p>
       <div class="m-progreso" aria-hidden="true"><span style="width:${c.productos ? Math.round((c.contados / c.productos) * 100) : 0}%"></span></div>
       <button class="m-boton principal con-icono" data-dia-accion="${accion}"><svg class="icono"><use href="#i-contar"/></svg>${empezado ? 'Seguir contando' : 'Empezar'}</button>
     </div>`;
@@ -82,8 +108,10 @@ function tarjetaConteo(c, accion) {
   const ajustado = c.estado === 'cerrado';
   return `<div class="m-dia-tarjeta hecha">
     <div class="m-dia-fila"><b>${titulo} terminado</b><span class="m-chip ${ajustado ? 'vendida' : 'vencida'}">${ajustado ? 'Terminado' : 'Falta ajustar'}</span></div>
+    ${semanal ? `<small class="m-dia-semana">${escaparHtml(textoSemana(c))}</small>` : ''}
     <p>${c.sin_diferencia} de ${c.contados} productos cuadraron${c.exactitud != null ? ` (exactitud ${c.exactitud}%)` : ''}.
-      ${c.con_diferencia ? (ajustado ? 'La existencia ya quedó en lo que se contó; el jefe lo revisa en la semana.' : 'No se pudo ajustar solo: el jefe lo aplica desde Inventarios.') : ''}</p>
+      ${c.con_diferencia ? (ajustado ? 'La existencia ya quedó en lo que se contó; el jefe lo revisa en la Revisión semanal.' : 'No se pudo ajustar solo: el jefe lo aplica desde Inventarios.') : ''}
+      ${semanal ? `El siguiente inventario es la semana que empieza el lunes ${escaparHtml(fechaSemana(sumarDiasConteo(c.hasta, 1)))}.` : ''}</p>
   </div>`;
 }
 
@@ -127,7 +155,9 @@ function pintarDia() {
   }
   const c = M.dia.conteo;
   $('dia-titulo').textContent = c.titulo || 'Inventario';
-  $('dia-subtitulo').textContent = `${c.sucursal} · ${fechaDia(`${c.fecha} 12:00:00`)}`;
+  $('dia-subtitulo').textContent = c.turno === 'semana' && c.hasta
+    ? `${c.sucursal} · del ${fechaSemana(c.fecha)} al ${fechaSemana(c.hasta)}`
+    : `${c.sucursal} · ${fechaDia(`${c.fecha} 12:00:00`)}`;
   $('dia-terminar-texto').textContent = `Terminar el ${String(c.titulo || 'inventario').toLowerCase()}`;
   $('dia-contados').textContent = c.contados;
   $('dia-total').textContent = c.productos;

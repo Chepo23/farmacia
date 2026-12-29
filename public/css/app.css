@@ -539,7 +539,10 @@ button { cursor: pointer; }
 .tabla.tabla-semana th.sem-col small { display: block; margin-top: 2px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text-faint); white-space: normal; }
 .tabla.tabla-semana th.sem-col.no_se_hizo { background: #fdecea; color: var(--danger); }
 .tabla.tabla-semana th.sem-col.no_se_hizo small { color: var(--danger); }
-.tabla.tabla-semana th.sem-col.pendiente { background: #fff2d6; }
+.tabla.tabla-semana th.sem-col.pendiente, .tabla.tabla-semana th.sem-col.contando { background: #fff2d6; }
+.tabla.tabla-semana th.sem-col.sin_lista, .tabla.tabla-semana th.sem-col.por_venir { color: var(--text-faint); }
+/* La semana que se revisa */
+.tabla.tabla-semana th.sem-col.sem-actual { box-shadow: inset 0 -3px 0 var(--marca-azul); }
 .tabla.tabla-semana .sem-producto { min-width: 220px; text-align: left; position: sticky; left: 0; z-index: 1; background: var(--surface); }
 .tabla.tabla-semana td.sem-producto small { display: block; color: var(--text-faint); font-size: 11px; }
 .tabla.tabla-semana tbody tr td.sem-celda { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }

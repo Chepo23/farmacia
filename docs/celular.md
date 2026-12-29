@@ -6,8 +6,9 @@ cualquier aplicación, sin barra del navegador. Sirve para:
 - **Consultar** precio, precio de mayoreo, costo, cuántas piezas hay en **cada farmacia** y los
   **últimos movimientos** del producto (por ejemplo, para que el jefe consulte sin estar preguntando por mensajes).
 - **Recibir mercancía** escaneando con la cámara donde está la mercancía, sin cargarla a la computadora.
-- **Contar**: el **inventario del turno** (la lista que el jefe arma para cada farmacia, se cuenta en la mañana y en la tarde sin ver
-  lo que dice el sistema; al terminar, la existencia queda en lo que se contó y el jefe lo revisa en la Revisión semanal) y el
+- **Contar**: el **inventario de la semana** (la lista que el jefe arma para cada farmacia, se cuenta una vez por semana, cualquier
+  día de lunes a domingo, sin ver lo que dice el sistema; al terminar, la existencia queda en lo que se contó y el jefe lo revisa
+  en la Revisión semanal) y el
   conteo libre de un estante. En los
   dos se respetan las ventas que se hagan mientras se cuenta.
 - **Revisar los apoyos** que manda otra farmacia (la central o una sucursal): cada pieza escaneada se
@@ -48,7 +49,7 @@ en Cloudflare Pages (gratis). Todo se hace desde la computadora donde está el s
 
 En Supabase → **SQL Editor**, pega y ejecuta otra vez el contenido de `supabase/schema.sql`
 (se puede ejecutar varias veces sin riesgo). Crea las tablas `vinculos_movil`, `sesiones_movil`,
-`cotizaciones`, `cotizacion_detalle`, las del jefe y el inventario del día (`bitacora`, `conteos`,
+`cotizaciones`, `cotizacion_detalle`, las del jefe y el inventario de la semana (`bitacora`, `conteos`,
 `conteo_detalle`, `conteo_ultimos`, `conteo_config`, `conteo_importantes`) y la columna `jefe` de los
 usuarios, y deja todas las tablas protegidas.
 
@@ -162,7 +163,7 @@ Si un usuario se da de baja, sus celulares dejan de entrar.
   Lo que llega en caja y se vende suelto (como ampolletas) suma **todas las piezas de la caja** con cada
   escaneo, y **+**/**−** van de caja en caja (ver [inyecciones.md](inyecciones.md)).
   Al terminar revisa la lista y toca **Aplicar entrada al inventario**.
-- **Contar**: arriba está el **inventario del turno** (ver abajo). Más abajo, el conteo libre: escanea
+- **Contar**: arriba está el **inventario de la semana** (ver abajo). Más abajo, el conteo libre: escanea
   cada pieza del estante; al terminar **Aplicar ajustes**.
 - Las listas de recibir y contar **se guardan en el celular**: si se va la señal o se cierra la app,
   no se pierde lo escaneado. Para aplicarlas se necesita internet.
@@ -180,17 +181,18 @@ Si un usuario se da de baja, sus celulares dejan de entrar.
 
 ### Inventario (pestaña Contar)
 
-1. Arriba sale el inventario del turno (**de la mañana** o **de la tarde**, según la hora que puso el
-   jefe): la lista de productos que el jefe arma para tu farmacia, ordenada por departamento. Toca
-   **Empezar** (o **Seguir contando**).
+1. Arriba sale el **inventario de la semana**, con sus fechas (del lunes al domingo) y cuántos días
+   quedan: la lista de productos que el jefe arma para tu farmacia, ordenada por departamento. Toca
+   **Empezar** (o **Seguir contando**). Se puede contar en un día o en partes durante la semana.
 2. Escanea cada producto (o toca **Contar**) y escribe **cuántas piezas hay**, contando estante y bodega.
    No se ve lo que dice el sistema.
 3. Si no cuadra, la app pide contarlo **otra vez**; si sigue sin cuadrar, pide el **motivo**.
-4. Al final toca **Terminar**. Lo que no se alcanzó a contar queda como *no contado*.
+4. Al final toca **Terminar**. Lo que no se alcanzó a contar queda como *no contado*. El siguiente se
+   abre el lunes.
 
-Al terminar, la existencia queda en lo que se contó (así el siguiente turno empieza con lo que de
-verdad hay) y el jefe lo revisa cada semana en la **Revisión semanal**. Todo lo del jefe está en
-[jefe.md](jefe.md).
+Al terminar, la existencia queda en lo que se contó (así la semana siguiente empieza con lo que de
+verdad hay) y el jefe lo revisa en la **Revisión semanal**. Si no lo terminan, el domingo a medianoche
+se cierra solo con lo que se contó. Todo lo del jefe está en [jefe.md](jefe.md).
 
 ### Revisar un apoyo que llegó (pestaña Apoyos)
 
