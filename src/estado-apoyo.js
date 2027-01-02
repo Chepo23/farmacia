@@ -6,13 +6,17 @@
 // conexión (o al abrir el programa) y se termina solo, sin que nadie lo capture otra vez.
 //   etapa 'estado':     se mandó el cambio de estado y no se sabe si quedó
 //         'inventario': quedó, y se está moviendo la mercancía
-//         'cierre':     ya se movió; faltan lo surtido del pedido, lo recibido de cada producto y el aviso al jefe
+//         'cierre':     ya se movió; faltan lo surtido de los pedidos, lo recibido de cada producto y el aviso al jefe
 //         'regresar':   no se pudo mover (se acabó la existencia en ese momento): el apoyo vuelve a como estaba
 //         'hecho':      se terminó después del corte. Se guarda dos días, por si quien lo hizo lo intenta otra vez
 // Sin Supabase todo está en esta computadora y no hace falta anotar nada.
+//
+// Antes de enviar un apoyo se anota qué parte de cada pedido lleva (ver src/surtido.js); al enviarlo, recibirlo o
+// cancelarlo se vuelve a calcular lo surtido de esos pedidos.
 const db = require('./db');
 const inventario = require('./inventario');
 const traspasos = require('./traspasos');
+const surtido = require('./surtido');
 const bitacora = require('./bitacora');
 const {
   ErrorApp, modoCentral, centralDisponible, consultar, leer, sb, insistir, unoPorUno, horaCentral, mismaFecha,
@@ -28,17 +32,21 @@ const mercancia = (apoyo, sucursalId, tipo, nota, cantidadDe = (r) => r.cantidad
 // Lo que no se capturó al recibir se da por recibido completo
 const recibidoDe = ({ recibidas = {} }) => (r) => recibidas[r.id] ?? r.cantidad;
 
-// de, a: los estados. fecha y por: las columnas que dicen cuándo y quién. cerrar: lo que sigue después de mover la
-// mercancía; se puede repetir sin que cambie nada.
+// Los pedidos a los que les lleva algo el apoyo, y el suyo (desde el que se armó)
+const pedidosDelApoyo = async (apoyo) => traspasos.idsValidos([...await surtido.pedidosDe(apoyo.id), apoyo.pedido_id]);
+
+// de, a: los estados. fecha y por: las columnas que dicen cuándo y quién. antes: lo que se prepara antes de cambiar el
+// estado; se repite en cada intento. cerrar: lo que sigue después de mover la mercancía; se puede repetir sin que cambie
+// nada.
 const OPERACIONES = {
   enviar: {
     de: 'borrador', a: 'enviado', fecha: 'enviado', por: 'enviado_por',
     movimientos: (apoyo) => mercancia(apoyo, apoyo.origen_id, 'salida', `Apoyo folio ${apoyo.folio} enviado a ${apoyo.destino}`),
-    // Si venía de un pedido, se marca lo que se le surtió
+    // Qué parte de lo que esa farmacia tiene pendiente con quien lo manda va en este apoyo
+    antes: (apoyo) => surtido.asignar(apoyo),
+    // Se marca lo que se les surtió a esos pedidos (y los que ya llevan todo quedan surtidos)
     async cerrar(apoyo) {
-      if (!apoyo.pedido_id || !['enviado', 'recibido'].includes(apoyo.estado)) return;
-      await traspasos.actualizarSurtido(apoyo.pedido_id);
-      await traspasos.actualizar('pedidos', apoyo.pedido_id, { estado: 'surtido' }, { estadoEsperado: ['enviado', 'borrador'] });
+      await surtido.recalcular(await pedidosDelApoyo(apoyo));
     },
     aviso: (apoyo) => ({
       sucursal_id: apoyo.origen_id, tipo: 'apoyo_enviado',
@@ -54,7 +62,11 @@ const OPERACIONES = {
   recibir: {
     de: 'enviado', a: 'recibido', fecha: 'recibido', por: 'recibido_por',
     movimientos: (apoyo, datos) => mercancia(apoyo, apoyo.destino_id, 'entrada', `Apoyo folio ${apoyo.folio} recibido de ${apoyo.origen}`, recibidoDe(datos)),
-    cerrar: (apoyo, datos) => traspasos.marcarRecibido(apoyo.id, apoyo.renglones.map((r) => ({ renglon: r, cantidad: recibidoDe(datos)(r) }))),
+    // Lo que no llegó vuelve a quedar pendiente en sus pedidos
+    async cerrar(apoyo, datos) {
+      await traspasos.marcarRecibido(apoyo.id, apoyo.renglones.map((r) => ({ renglon: r, cantidad: recibidoDe(datos)(r) })));
+      await surtido.recalcular(await pedidosDelApoyo(apoyo));
+    },
     aviso(apoyo, datos) {
       const faltantes = apoyo.renglones.filter((r) => recibidoDe(datos)(r) < r.cantidad - 1e-9);
       return {
@@ -76,10 +88,9 @@ const OPERACIONES = {
     de: 'enviado', a: 'cancelado', fecha: 'cancelado', por: 'cancelado_por',
     // La mercancía regresa al inventario de la farmacia que lo mandó
     movimientos: (apoyo) => mercancia(apoyo, apoyo.origen_id, 'entrada', `Cancelación del apoyo folio ${apoyo.folio} a ${apoyo.destino}`),
+    // Lo que llevaba vuelve a quedar pendiente; su pedido, si nada más le llegó, se cancela con él
     async cerrar(apoyo) {
-      if (!apoyo.pedido_id) return;
-      await traspasos.actualizarSurtido(apoyo.pedido_id);
-      await pedidoTrasCancelar(apoyo);
+      await pedidoTrasCancelar(apoyo, await surtido.recalcular(await pedidosDelApoyo(apoyo)));
     },
     aviso: (apoyo) => ({
       sucursal_id: apoyo.origen_id, tipo: 'apoyo_cancelado',
@@ -92,19 +103,23 @@ const OPERACIONES = {
   },
 };
 
-// Con otro apoyo que lo surta, el pedido sigue esperando; sin ninguno, se cancela con su apoyo
-function resolverPedidoTrasCancelarApoyo(apoyo, pedido, tieneOtrosApoyos = false) {
+// Cuando se cancela un apoyo ligado a un pedido, ese pedido se cancela (sale de pendientes). Si otro apoyo ya le llevó
+// algo, sigue esperando lo que le falta. yaLeLlego: las piezas que otros apoyos le llevaron.
+function resolverPedidoTrasCancelarApoyo(apoyo, pedido, yaLeLlego = 0) {
   if (!apoyo || !apoyo.pedido_id) return pedido?.estado || null;
-  if (tieneOtrosApoyos) return pedido?.estado === 'cancelado' ? 'cancelado' : 'enviado';
-  return 'cancelado';
+  if (pedido && ['cancelado', 'surtido'].includes(pedido.estado)) return pedido.estado;
+  return Number(yaLeLlego) > 0 ? 'enviado' : 'cancelado';
 }
 
-async function pedidoTrasCancelar(apoyo) {
-  const pedido = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(apoyo.pedido_id);
-  const tieneOtros = await traspasos.otrosApoyosActivos(apoyo.pedido_id, apoyo.id);
-  const nuevoEstado = resolverPedidoTrasCancelarApoyo(apoyo, pedido, tieneOtros);
-  if (nuevoEstado && (!pedido || nuevoEstado !== pedido.estado)) {
-    await traspasos.actualizar('pedidos', apoyo.pedido_id, { estado: nuevoEstado });
+// resultado: lo que dio surtido.recalcular para los pedidos del apoyo (con su estado y lo que les llegó)
+async function pedidoTrasCancelar(apoyo, resultado) {
+  if (!apoyo.pedido_id) return;
+  const calculo = resultado?.get(Number(apoyo.pedido_id));
+  const pedido = calculo?.estado ? { estado: calculo.estado } : db.prepare('SELECT estado FROM pedidos WHERE id = ?').get(apoyo.pedido_id);
+  if (!pedido) return;
+  const nuevo = resolverPedidoTrasCancelarApoyo(apoyo, pedido, calculo ? calculo.surtidas : 0);
+  if (nuevo && nuevo !== pedido.estado) {
+    await traspasos.actualizar('pedidos', apoyo.pedido_id, { estado: nuevo }, { estadoEsperado: pedido.estado });
   }
 }
 
@@ -237,6 +252,13 @@ async function cerrar(paso) {
 // esperaba (otra computadora se adelantó).
 function cambiar(operacion, apoyo, { usuario, cambios = {}, datos = {} }) {
   return unoPorUno(`apoyo:${apoyo.id}`, async () => {
+    const op = OPERACIONES[operacion];
+    if (op.antes) {
+      // Si otra computadora ya lo cambió, no se toca lo que esa dejó anotado
+      const actual = modoCentral() ? await comoEsta(apoyo.id) : db.prepare('SELECT estado FROM apoyos WHERE id = ?').get(apoyo.id);
+      if (!actual || actual.estado !== op.de) return false;
+      await op.antes(traspasos.cargarApoyo(apoyo.id) || apoyo);
+    }
     const antes = Object.fromEntries(Object.keys(cambios).map((campo) => [campo, apoyo[campo]]));
     const paso = {
       apoyo_id: Number(apoyo.id), operacion, marca: new Date(horaCentral()).toISOString(),

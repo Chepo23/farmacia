@@ -671,6 +671,33 @@ alter table public.configuracion enable row level security;
 revoke all on public.configuracion from anon, authenticated;
 
 -- ========================================================
+-- Pedidos a cualquier farmacia y pendientes acumulados (enero 2027, versión 1.0.21)
+-- surtidor_id: a qué farmacia se le pide (vacío = a la central, como los pedidos de antes).
+-- pedido_surtido: qué parte de cada renglón de pedido llevó cada apoyo. Un apoyo puede surtir varios pedidos de la
+-- misma farmacia (la lista de la noche, la de más tarde, lo que quedó pendiente de la semana) y un pedido se puede
+-- surtir en varios apoyos: se cierra solo cuando ya le llegó todo. Solo cuenta lo de los apoyos enviados o
+-- recibidos (de un apoyo recibido con faltantes cuenta lo que sí llegó); lo de un borrador o un apoyo cancelado, no.
+-- ========================================================
+alter table public.pedidos add column if not exists surtidor_id bigint references public.sucursales(id);
+create index if not exists idx_pedidos_surtidor on public.pedidos (surtidor_id, estado);
+
+create table if not exists public.pedido_surtido (
+  id bigserial primary key,
+  apoyo_id bigint not null references public.apoyos(id) on delete cascade,
+  pedido_id bigint not null references public.pedidos(id) on delete cascade,
+  pedido_detalle_id bigint not null references public.pedido_detalle(id) on delete cascade,
+  producto_id bigint not null references public.productos(id) on delete cascade,
+  cantidad numeric(12,2) not null check (cantidad > 0),
+  orden integer not null default 0,
+  creado timestamptz not null default now(),
+  unique (apoyo_id, pedido_detalle_id)
+);
+create index if not exists idx_pedido_surtido_detalle on public.pedido_surtido (pedido_detalle_id);
+create index if not exists idx_pedido_surtido_pedido on public.pedido_surtido (pedido_id);
+alter table public.pedido_surtido enable row level security;
+revoke all on public.pedido_surtido from anon, authenticated;
+
+-- ========================================================
 -- Seguridad (igual que supabase/seguridad.sql): la llave pública no puede leer ni modificar nada.
 -- Las computadoras usan la llave secreta, que no se ve afectada.
 -- ========================================================

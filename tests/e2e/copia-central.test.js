@@ -83,6 +83,12 @@ test('copia de la central en la computadora', async (t) => {
   const apoyo = central.db.prepare("INSERT INTO apoyos (folio, origen_id, destino_id, estado, creado_por) VALUES (1, 1, 2, 'enviado', 1)").run().lastInsertRowid;
   const renglonApoyo = central.db.prepare(`INSERT INTO apoyo_detalle (apoyo_id, producto_id, codigo_barras, descripcion, cantidad, precio_costo, precio_venta, importe)
     VALUES (?, ?, '7501000000202', 'Ibuprofeno 400 mg', 3, 12, 30, 36)`).run(apoyo, ibu).lastInsertRowid;
+  // El apoyo surte parte de un pedido de Norte a la central (qué pedido surtió cada apoyo también va en la copia)
+  const pedido = central.db.prepare("INSERT INTO pedidos (folio, sucursal_id, surtidor_id, estado, creado_por) VALUES (1, 2, 1, 'enviado', 1)").run().lastInsertRowid;
+  const renglonPedido = central.db.prepare(`INSERT INTO pedido_detalle (pedido_id, producto_id, codigo_barras, descripcion, cantidad, cantidad_surtida)
+    VALUES (?, ?, '7501000000202', 'Ibuprofeno 400 mg', 5, 3)`).run(pedido, ibu).lastInsertRowid;
+  central.db.prepare('INSERT INTO pedido_surtido (apoyo_id, pedido_id, pedido_detalle_id, producto_id, cantidad) VALUES (?, ?, ?, ?, 3)')
+    .run(apoyo, pedido, renglonPedido, ibu);
 
   const carpeta = path.join(path.dirname(servidores.central.dbPath), 'respaldos', 'central');
   const cuenta = (tabla) => central.db.prepare(`SELECT COUNT(*) AS n FROM ${tabla}`).get().n;
@@ -96,9 +102,12 @@ test('copia de la central en la computadora', async (t) => {
     assert.match(r.body.nombre, /^central-\d{4}-\d{2}-\d{2}\.db\.gz$/);
     archivo = path.join(carpeta, r.body.nombre);
     const c = leerCopia(archivo);
-    for (const tabla of ['sucursales', 'productos', 'inventario', 'ventas', 'venta_detalle', 'movimientos_inventario', 'conteos', 'conteo_detalle', 'apoyos', 'apoyo_detalle', 'usuarios_central', 'bitacora']) {
+    for (const tabla of ['sucursales', 'productos', 'inventario', 'ventas', 'venta_detalle', 'movimientos_inventario', 'conteos', 'conteo_detalle', 'apoyos', 'apoyo_detalle',
+      'pedidos', 'pedido_detalle', 'pedido_surtido', 'usuarios_central', 'bitacora']) {
       assert.equal(c.todo[tabla].length, cuenta(tabla), `renglones de ${tabla}`);
     }
+    assert.equal(Number(c.todo.pedidos[0].surtidor_id), 1, 'a quién se le pidió');
+    assert.deepEqual(c.todo.pedido_surtido.map((e) => [e.apoyo_id, e.pedido_id, e.pedido_detalle_id, Number(e.cantidad)]), [[apoyo, pedido, renglonPedido, 3]]);
     assert.ok(c.todo.usuarios_central.every((u) => !('password_hash' in u)), 'las contraseñas no van en la copia');
     assert.ok(c.ultima);
     const resumen = (await admin.get('/api/respaldos')).body.central;
@@ -130,7 +139,7 @@ test('copia de la central en la computadora', async (t) => {
     const enCopia = c.todo.inventario.find((i) => i.producto_id === amox && i.sucursal_id === 2).existencia;
     assert.deepEqual([enCopia, central.db.prepare('SELECT existencia FROM inventario WHERE producto_id = ? AND sucursal_id = 2').get(amox).existencia], [10, 10],
       'la existencia que regresó al cancelar la venta');
-    for (const tabla of ['movimientos_inventario', 'bitacora', 'venta_detalle', 'inventario']) {
+    for (const tabla of ['movimientos_inventario', 'bitacora', 'venta_detalle', 'inventario', 'pedido_surtido']) {
       assert.equal(c.todo[tabla].length, cuenta(tabla), `renglones de ${tabla}`);
     }
   });
@@ -139,6 +148,8 @@ test('copia de la central en la computadora', async (t) => {
     const existencias = central.db.prepare('SELECT producto_id, existencia FROM inventario WHERE sucursal_id = 2 ORDER BY producto_id').all();
     central.db.prepare('DELETE FROM inventario WHERE sucursal_id = 2').run();
     central.db.prepare('UPDATE productos SET precio_venta = 1 WHERE id = ?').run(amox);
+    const surtidoAntes = central.db.prepare('SELECT id, apoyo_id, pedido_id, pedido_detalle_id, cantidad FROM pedido_surtido').all();
+    central.db.prepare('DELETE FROM pedido_surtido').run();
 
     const comparacion = await restaurar(central.url, [archivo], trabajo);
     assert.equal(comparacion.codigo, 0, comparacion.salida);
@@ -150,13 +161,17 @@ test('copia de la central en la computadora', async (t) => {
     const sinTablas = await restaurar(central.url, [archivo, '--aplicar'], trabajo);
     assert.equal(sinTablas.codigo, 1, 'para escribir hay que decir qué tablas');
 
-    const aplicado = await restaurar(central.url, [archivo, '--tablas', 'productos,inventario', '--aplicar'], trabajo);
+    const aplicado = await restaurar(central.url, [archivo, '--tablas', 'productos,inventario,pedido_surtido', '--aplicar'], trabajo);
     assert.equal(aplicado.codigo, 0, aplicado.salida);
     assert.deepEqual(central.db.prepare('SELECT producto_id, existencia FROM inventario WHERE sucursal_id = 2 ORDER BY producto_id').all(), existencias);
     assert.equal(central.db.prepare('SELECT precio_venta FROM productos WHERE id = ?').get(amox).precio_venta, 89);
+    assert.deepEqual(central.db.prepare('SELECT id, apoyo_id, pedido_id, pedido_detalle_id, cantidad FROM pedido_surtido').all(), surtidoAntes,
+      'qué pedido surtió el apoyo también se repone');
     const sql = fs.readdirSync(trabajo).filter((f) => /^ajustar-ids-\d+\.sql$/.test(f));
     assert.equal(sql.length, 1, aplicado.salida);
-    assert.match(fs.readFileSync(path.join(trabajo, sql[0]), 'utf8'), /setval\(pg_get_serial_sequence\('public\.inventario', 'id'\)/);
+    const ajuste = fs.readFileSync(path.join(trabajo, sql[0]), 'utf8');
+    assert.match(ajuste, /setval\(pg_get_serial_sequence\('public\.inventario', 'id'\)/);
+    assert.match(ajuste, /setval\(pg_get_serial_sequence\('public\.pedido_surtido', 'id'\)/);
   });
 
   await t.test('se puede descargar desde Administración', async () => {

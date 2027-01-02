@@ -285,7 +285,8 @@ button { cursor: pointer; }
 .modal select,
 .modal textarea,
 .tabla-venta input.cantidad,
-.tabla-apoyo input.cantidad {
+.tabla-apoyo input.cantidad,
+.tabla-apoyo input.llegaron {
   border: 1px solid var(--line);
   background: #fff;
   border-radius: 12px;
@@ -303,7 +304,8 @@ button { cursor: pointer; }
 .modal select:focus,
 .modal textarea:focus,
 .tabla-venta input.cantidad:focus,
-.tabla-apoyo input.cantidad:focus {
+.tabla-apoyo input.cantidad:focus,
+.tabla-apoyo input.llegaron:focus {
   outline: none;
   border-color: rgba(11, 101, 132, 0.5);
   box-shadow: 0 0 0 4px rgba(11, 101, 132, 0.12);
@@ -916,6 +918,14 @@ button { cursor: pointer; }
   text-align: center;
   border-style: dashed;
 }
+/* La tarjeta de cada farmacia lleva sus botones: solo "Apoyos en camino" y "Agregar farmacia" se tocan completas */
+div.tarjeta-farmacia { cursor: default; }
+div.tarjeta-farmacia:hover { border-color: var(--line); background: var(--surface); }
+button.tarjeta-farmacia:disabled { cursor: default; opacity: 0.7; }
+button.tarjeta-farmacia:disabled:hover { border-color: var(--line); background: var(--surface); }
+.acciones-tarjeta { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.texto-pendiente { color: var(--warning); font-weight: 700; }
+.con-borrador { color: var(--sand-text); font-weight: 700; }
 .apoyos-tabla {
   max-height: 46vh;
   overflow-y: auto;
@@ -1103,6 +1113,46 @@ button.sup-chip:hover { border-color: var(--sage); }
 .dato-secundario { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--text-soft); }
 .dato-secundario b { color: var(--text); }
 .panel-apoyo .empuje { margin-top: auto; }
+.panel-apoyo .total-grande small { font-size: 16px; color: var(--text-soft); font-weight: 700; }
+.panel-apoyo > small { font-size: 12px; line-height: 1.4; }
+.apoyos-del-pedido { display: flex; flex-wrap: wrap; gap: 6px; }
+#pedido-totales { display: flex; flex-direction: column; gap: 10px; }
+#pedido-totales:empty { display: none; }
+
+/* Lo que la otra farmacia pidió y no va en el apoyo que se arma */
+.pendiente-fuera {
+  border: 1px dashed rgba(138, 106, 47, 0.45); border-radius: 14px; background: #fffaf0;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  max-height: 30vh; overflow-y: auto; flex-shrink: 0;
+}
+.pendiente-fuera .encabezado-pendiente { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pendiente-fuera .encabezado-pendiente span { display: flex; flex-direction: column; gap: 2px; color: var(--sand-text); }
+.pendiente-fuera .encabezado-pendiente small { color: var(--text-soft); font-weight: 500; }
+.pendiente-fuera .tabla td { font-size: 13px; padding: 6px 8px; }
+.pendiente-fuera td.acciones-pendiente { white-space: nowrap; text-align: right; }
+.pendiente-fuera td.acciones-pendiente .boton + .boton,
+.pendiente-fuera td.acciones-pendiente small + .boton { margin-left: 6px; }
+
+/* Revisión en la computadora de un apoyo que llegó */
+.tabla-apoyo input.llegaron {
+  width: 80px; padding: 7px 8px; font-size: 15px; text-align: center; border-radius: 10px;
+}
+.tabla-apoyo tr.recepcion-completo td { background: #eef8f1; }
+.tabla-apoyo tr.recepcion-parcial td { background: #fff8e6; }
+.tabla-apoyo tr.recepcion-sobra td { background: #fdecea; }
+.tabla-apoyo td.estado-recepcion { font-weight: 700; white-space: nowrap; color: var(--warning); }
+.tabla-apoyo tr.recepcion-completo td.estado-recepcion { color: var(--success-dark); }
+.tabla-apoyo tr.recepcion-sobra td.estado-recepcion { color: var(--danger); }
+.barra-recepcion { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; flex-shrink: 0; }
+.barra-recepcion span { display: block; height: 100%; background: var(--success); transition: width .2s; }
+.recepcion-extras { margin-bottom: 0; }
+.recepcion-extras code, .diferencias-recepcion code {
+  background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px;
+}
+.diferencias-recepcion { max-height: 40vh; overflow-y: auto; }
+.diferencias-recepcion h4 { font-size: 13px; margin-top: 8px; color: var(--sage-dark); }
+.lista-diferencias { list-style: none; padding: 0; margin: 4px 0 8px; display: flex; flex-direction: column; gap: 4px; }
+.lista-diferencias li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
 
 .vacio { color: var(--text-soft); text-align: center; padding: 26px 10px; }
 

@@ -65,6 +65,8 @@ const TABLAS = [
   { tabla: 'conteo_detalle', modo: 'hijos', padre: 'conteos', columna: 'conteo_id' },
   { tabla: 'apoyo_detalle', modo: 'hijos', padre: 'apoyos', columna: 'apoyo_id' },
   { tabla: 'pedido_detalle', modo: 'hijos', padre: 'pedidos', columna: 'pedido_id' },
+  // Qué parte de cada pedido llevó cada apoyo: se escribe al enviar el apoyo (después de pedidos y apoyos)
+  { tabla: 'pedido_surtido', modo: 'hijos', padre: 'apoyos', columna: 'apoyo_id' },
   { tabla: 'cotizacion_detalle', modo: 'hijos', padre: 'cotizaciones', columna: 'cotizacion_id' },
 ];
 

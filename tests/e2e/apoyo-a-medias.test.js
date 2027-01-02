@@ -165,6 +165,28 @@ test('se corta el internet al enviar un apoyo', async (t) => {
     assert.equal(f.hay(3, CENTRAL), 35);
   });
 
+  // Antes de que salga se anota qué parte de cada pedido lleva: si ahí se corta, el apoyo no sale y se anota una vez
+  for (const llega of [false, true]) {
+    await t.test(`se corta al anotar qué parte del pedido lleva (${llega ? 'sí' : 'no'} llegó): no sale, y al enviarlo otra vez queda bien`, async () => {
+      const pedido = (await f.norte.sesion.post('/api/pedidos')).body;
+      await f.norte.sesion.post(`/api/pedidos/${pedido.id}/renglones`, { producto_id: 1, cantidad: 2 });
+      assert.equal((await f.norte.sesion.post(`/api/pedidos/${pedido.id}/enviar`)).status, 200);
+      const apoyo = await f.armar([], pedido.id);
+      const antes = f.hay(1, CENTRAL);
+      f.admin.internet.cortarAl((peticion) => peticion.startsWith('POST pedido_surtido '), { llega });
+      const r = await enviar(apoyo);
+      assert.equal(r.status, 503, JSON.stringify(r.body));
+      assert.equal(r.body.codigo, 'SIN_CONEXION');
+      assert.equal(f.estado(apoyo.id), 'borrador', 'no salió');
+      assert.equal(f.hay(1, CENTRAL), antes);
+      f.admin.internet.vuelve();
+      await hasta(async () => (await enviar(apoyo)).status === 200, 'al volver el internet se envía');
+      assert.equal(f.estado(pedido.id, 'pedidos'), 'surtido');
+      assert.deepEqual(f.db.prepare('SELECT pedido_id, cantidad FROM pedido_surtido WHERE apoyo_id = ?').all(apoyo.id), [{ pedido_id: pedido.id, cantidad: 2 }]);
+      assert.equal(f.hay(1, CENTRAL), antes - 2);
+    });
+  }
+
   await t.test('se vendió lo último en ese momento y tampoco se pudo regresar: vuelve a borrador solo', async () => {
     const apoyo = await f.armar([[3, 30]]);
     f.central.perderRespuesta((metodo, ruta, cuerpo) => { // otra caja vende mientras se envía

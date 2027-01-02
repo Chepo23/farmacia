@@ -218,6 +218,20 @@ CREATE TABLE IF NOT EXISTS apoyo_detalle (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_apoyo_detalle_producto
   ON apoyo_detalle(apoyo_id, producto_id);
 
+-- Qué parte de cada renglón de pedido llevó cada apoyo: un apoyo puede surtir varios pedidos y un pedido se surte
+-- en varios apoyos (ver supabase/schema.sql). Con Supabase es una copia de la central.
+CREATE TABLE IF NOT EXISTS pedido_surtido (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  apoyo_id INTEGER NOT NULL,
+  pedido_id INTEGER NOT NULL,
+  pedido_detalle_id INTEGER NOT NULL,
+  producto_id INTEGER NOT NULL,
+  cantidad REAL NOT NULL,
+  orden INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pedido_surtido_renglon ON pedido_surtido(apoyo_id, pedido_detalle_id);
+CREATE INDEX IF NOT EXISTS idx_pedido_surtido_pedido ON pedido_surtido(pedido_id);
+
 CREATE TABLE IF NOT EXISTS sync_config (
   clave TEXT PRIMARY KEY,
   valor TEXT NOT NULL DEFAULT ''
@@ -444,6 +458,8 @@ agregarColumna('cortes', 'total_dolares', 'REAL NOT NULL DEFAULT 0');
 agregarColumna('apoyos', 'cancelado_por', 'INTEGER REFERENCES usuarios(id)');
 agregarColumna('apoyos', 'cancelado', 'TEXT');
 agregarColumna('apoyos', 'motivo_cancelacion', "TEXT DEFAULT ''");
+// A qué farmacia se le pide (vacío = a la central, como los pedidos de antes)
+agregarColumna('pedidos', 'surtidor_id', 'INTEGER');
 
 // Sesiones con vencimiento por inactividad
 agregarColumna('sesiones', 'ultimo_uso', 'TEXT');

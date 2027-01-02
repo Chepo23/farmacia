@@ -53,7 +53,7 @@ const DIAS_RECIENTE = 365;
 // Lo de operación, en orden para borrar (primero lo que depende de otra tabla)
 const TABLAS_OPERACION = [
   ['venta_detalle', 'id'], ['ventas', 'id'], ['cortes', 'id'], ['abonos', 'id'], ['prestamos', 'id'], ['gastos', 'id'], ['clientes', 'id'],
-  ['cajas', 'id'], ['apoyo_detalle', 'id'], ['apoyos', 'id'], ['pedido_detalle', 'id'], ['pedidos', 'id'],
+  ['cajas', 'id'], ['pedido_surtido', 'id'], ['apoyo_detalle', 'id'], ['apoyos', 'id'], ['pedido_detalle', 'id'], ['pedidos', 'id'],
   ['cotizacion_detalle', 'id'], ['cotizaciones', 'id'], ['conteo_detalle', 'id'], ['conteos', 'id'],
   ['conteo_ultimos', 'sucursal_id'], ['movimientos_inventario', 'id'], ['bitacora', 'id'],
 ];
@@ -408,7 +408,13 @@ async function respaldar(supabase, archivo) {
   const datos = {};
   for (const tabla of tablas) {
     const orden = TABLAS_OPERACION.find(([t]) => t === tabla)?.[1] || (['conteo_config', 'conteo_lista', 'demanda_historica'].includes(tabla) ? 'sucursal_id' : 'id');
-    datos[tabla] = await todas(() => supabase.from(tabla).select('*').order(orden));
+    try {
+      datos[tabla] = await todas(() => supabase.from(tabla).select('*').order(orden));
+    } catch (error) {
+      // Una tabla que la central todavía no tiene (por ejemplo, pedido_surtido antes de actualizarla) no se respalda
+      if (/PGRST205|Could not find the table/i.test(error.message)) continue;
+      throw error;
+    }
   }
   fs.mkdirSync(path.dirname(archivo), { recursive: true });
   fs.writeFileSync(archivo, JSON.stringify({ fecha: new Date().toISOString(), ...datos }));

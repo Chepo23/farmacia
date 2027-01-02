@@ -524,6 +524,11 @@ const Impresion = (() => {
     numeroALetras,
     partesFecha,
     fechaHora,
+    // Piezas del ticket para los que arman el suyo (apoyos y pedidos)
+    encabezadoTicket,
+    pieTicket,
+    filaTicket: fila,
+    cantidad,
     imprimirVenta: (venta) => ticket(venta.devolucion_de ? ticketDevolucion(venta) : ticketVenta(venta)),
     imprimirAbono: (abono, { copia = false } = {}) => ticket(comprobanteAbono(abono, copia)),
     imprimirEstadoCuenta: (cliente, formato = 'carta') => (formato === 'ticket'

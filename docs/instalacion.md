@@ -180,6 +180,20 @@ conexión reinicia el sistema, así que termina primero la venta.
 > registro de cambios. La base central no cambia y no hace falta subir la app del celular; para que en el celular
 > del jefe ese aviso salga con su nombre hay que publicar otra vez la función del celular (si no, sale como
 > `a_medias`). **Antes de instalarla, haz el corte en cada farmacia.**
+> Versión 1.0.21: **apoyos con pendientes**. Cualquier farmacia le pide a cualquiera (la central también le puede
+> pedir a una sucursal). Lo que se pide se junta como pendiente de esa farmacia y la que surte lo arma con **Surtir lo
+> pendiente**: va lo que pidió hasta lo que hay y la cantidad se puede cambiar; lo que no hay se queda pendiente para el
+> siguiente apoyo, y cada pedido se cierra solo cuando ya le llegó todo. Lo que ya no se va a mandar se **da de baja**.
+> Escanear un producto que ya venía cargado ya no lo suma de más, y dos pedidos surtidos con un solo apoyo quedan
+> surtidos los dos. La farmacia que recibe **revisa el apoyo con el lector de la computadora** (o con el celular, como
+> antes), y lo que no llegó vuelve a quedar pendiente. Apoyos y pedidos ahora salen en la **impresora de tickets**
+> (la hoja carta queda como opción al imprimir). La base central necesita un cambio (la columna
+> `pedidos.surtidor_id` y la tabla `pedido_surtido`, en [schema.sql](../supabase/schema.sql)) **antes** de abrir esta
+> versión; en la central de las farmacias ya quedó aplicado el 2 de enero de 2027. Si falta, al pedir o mandar un
+> apoyo sale *"Falta actualizar la base central para los pedidos y apoyos de esta versión"* y no se mueve nada. La
+> función del celular y la app del celular no cambian. **Instálala en todas las computadoras a la vez**: una
+> computadora con la 1.0.20 no anota a qué pedido le lleva cada apoyo. La copia diaria de la central ya incluye la
+> tabla nueva.
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.

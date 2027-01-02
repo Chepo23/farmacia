@@ -63,7 +63,8 @@ CREATE TABLE pedidos (
   id INTEGER PRIMARY KEY AUTOINCREMENT, folio INTEGER NOT NULL, sucursal_id INTEGER NOT NULL REFERENCES sucursales(id),
   estado TEXT NOT NULL DEFAULT 'borrador' CHECK (estado IN ('borrador', 'enviado', 'surtido', 'cancelado')),
   nota TEXT DEFAULT '', creado_por INTEGER, creado TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
-  enviado_por INTEGER, enviado TEXT, updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')));
+  enviado_por INTEGER, enviado TEXT, updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+  surtidor_id INTEGER REFERENCES sucursales(id));
 CREATE TABLE pedido_detalle (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   pedido_id INTEGER NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
@@ -85,6 +86,15 @@ CREATE TABLE apoyo_detalle (
   codigo_barras TEXT, descripcion TEXT NOT NULL, cantidad REAL NOT NULL, cantidad_recibida REAL,
   precio_costo REAL NOT NULL DEFAULT 0, precio_venta REAL NOT NULL DEFAULT 0, precio_mayoreo REAL, importe REAL NOT NULL DEFAULT 0,
   CONSTRAINT apoyo_detalle_apoyo_id_producto_id_key UNIQUE (apoyo_id, producto_id));
+CREATE TABLE pedido_surtido (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  apoyo_id INTEGER NOT NULL REFERENCES apoyos(id) ON DELETE CASCADE,
+  pedido_id INTEGER NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
+  pedido_detalle_id INTEGER NOT NULL REFERENCES pedido_detalle(id) ON DELETE CASCADE,
+  producto_id INTEGER NOT NULL REFERENCES productos(id) ON DELETE CASCADE,
+  cantidad REAL NOT NULL CHECK (cantidad > 0), orden INTEGER NOT NULL DEFAULT 0,
+  creado TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+  CONSTRAINT pedido_surtido_apoyo_id_pedido_detalle_id_key UNIQUE (apoyo_id, pedido_detalle_id));
 CREATE TABLE departamentos (
   id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL, activo INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),

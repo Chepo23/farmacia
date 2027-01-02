@@ -104,11 +104,18 @@ const espejo = {
        precio_venta = excluded.precio_venta, precio_mayoreo = excluded.precio_mayoreo, importe = excluded.importe`
   ),
   pedido: db.prepare(
-    `INSERT INTO pedidos (id, folio, sucursal_id, estado, nota, creado_por, creado, enviado_por, enviado)
-     VALUES (@id, @folio, @sucursal_id, @estado, @nota, @creado_por, @creado, @enviado_por, @enviado)
+    `INSERT INTO pedidos (id, folio, sucursal_id, surtidor_id, estado, nota, creado_por, creado, enviado_por, enviado)
+     VALUES (@id, @folio, @sucursal_id, @surtidor_id, @estado, @nota, @creado_por, @creado, @enviado_por, @enviado)
      ON CONFLICT(id) DO UPDATE SET folio = excluded.folio, sucursal_id = excluded.sucursal_id,
-       estado = excluded.estado, nota = excluded.nota, creado_por = excluded.creado_por,
+       surtidor_id = excluded.surtidor_id, estado = excluded.estado, nota = excluded.nota, creado_por = excluded.creado_por,
        creado = excluded.creado, enviado_por = excluded.enviado_por, enviado = excluded.enviado`
+  ),
+  surtido: db.prepare(
+    `INSERT INTO pedido_surtido (id, apoyo_id, pedido_id, pedido_detalle_id, producto_id, cantidad, orden)
+     VALUES (@id, @apoyo_id, @pedido_id, @pedido_detalle_id, @producto_id, @cantidad, @orden)
+     ON CONFLICT(id) DO UPDATE SET apoyo_id = excluded.apoyo_id, pedido_id = excluded.pedido_id,
+       pedido_detalle_id = excluded.pedido_detalle_id, producto_id = excluded.producto_id, cantidad = excluded.cantidad,
+       orden = excluded.orden`
   ),
   pedidoDetalle: db.prepare(
     `INSERT INTO pedido_detalle (id, pedido_id, producto_id, codigo_barras, descripcion, cantidad, cantidad_surtida)
@@ -161,6 +168,7 @@ function filaPedido(p) {
     id: Number(p.id),
     folio: Number(p.folio),
     sucursal_id: Number(p.sucursal_id),
+    surtidor_id: numeroONulo(p.surtidor_id),
     estado: p.estado,
     nota: p.nota || '',
     creado_por: usuarioLocal(p.creado_por),
@@ -182,6 +190,18 @@ function filaPedidoDetalle(d) {
   };
 }
 
+function filaSurtido(e) {
+  return {
+    id: Number(e.id),
+    apoyo_id: Number(e.apoyo_id),
+    pedido_id: Number(e.pedido_id),
+    pedido_detalle_id: Number(e.pedido_detalle_id),
+    producto_id: Number(e.producto_id),
+    cantidad: Number(e.cantidad) || 0,
+    orden: Number(e.orden) || 0,
+  };
+}
+
 const existe = (tabla, id) => Boolean(db.prepare(`SELECT 1 FROM ${tabla} WHERE id = ?`).get(id));
 
 // Quita los renglones locales de un pedido/apoyo que la central ya no tiene
@@ -193,8 +213,11 @@ function borrarRenglonesAusentes(tabla, campo, padreId, ids) {
   db.prepare(`DELETE FROM ${tabla} WHERE ${campo} = ? AND id NOT IN (${ids.map(() => '?').join(',')})`).run(padreId, ...ids);
 }
 
-// Refleja en SQLite pedidos y apoyos de la central con sus renglones (mismos ids)
-const reflejar = db.transaction(({ pedidos = [], detallesPedido = [], apoyos = [], detallesApoyo = [] }) => {
+// Refleja en SQLite pedidos y apoyos de la central con sus renglones (mismos ids). entradas: lo que cada apoyo le
+// llevó a cada pedido, completo para los pedidos y apoyos de surtidoDe
+const reflejar = db.transaction(({
+  pedidos = [], detallesPedido = [], apoyos = [], detallesApoyo = [], entradas = [], surtidoDe = { pedidos: [], apoyos: [] },
+}) => {
   for (const p of pedidos) {
     if (!existe('sucursales', Number(p.sucursal_id))) continue;
     espejo.pedido.run(filaPedido(p));
@@ -221,11 +244,22 @@ const reflejar = db.transaction(({ pedidos = [], detallesPedido = [], apoyos = [
       .run(Number(d.apoyo_id), Number(d.producto_id), Number(d.id));
     espejo.apoyoDetalle.run(filaApoyoDetalle(d));
   }
+  for (const id of idsValidos(surtidoDe.pedidos)) {
+    borrarRenglonesAusentes('pedido_surtido', 'pedido_id', id, entradas.filter((e) => Number(e.pedido_id) === id).map((e) => Number(e.id)));
+  }
+  for (const id of idsValidos(surtidoDe.apoyos)) {
+    borrarRenglonesAusentes('pedido_surtido', 'apoyo_id', id, entradas.filter((e) => Number(e.apoyo_id) === id).map((e) => Number(e.id)));
+  }
+  for (const e of entradas) {
+    db.prepare('DELETE FROM pedido_surtido WHERE apoyo_id = ? AND pedido_detalle_id = ? AND id <> ?')
+      .run(Number(e.apoyo_id), Number(e.pedido_detalle_id), Number(e.id));
+    espejo.surtido.run(filaSurtido(e));
+  }
 });
 
-async function prepararEspejo({ pedidos = [], detallesPedido = [], apoyos = [], detallesApoyo = [] }) {
+async function prepararEspejo({ pedidos = [], detallesPedido = [], apoyos = [], detallesApoyo = [], entradas = [], surtidoDe }) {
   await inventario.asegurarSucursales([
-    ...pedidos.map((p) => p.sucursal_id),
+    ...pedidos.flatMap((p) => [p.sucursal_id, p.surtidor_id]),
     ...apoyos.flatMap((a) => [a.origen_id, a.destino_id]),
   ]);
   await asegurarUsuarios([
@@ -236,7 +270,7 @@ async function prepararEspejo({ pedidos = [], detallesPedido = [], apoyos = [], 
     ...detallesPedido.map((d) => d.producto_id),
     ...detallesApoyo.map((d) => d.producto_id),
   ]);
-  reflejar({ pedidos, detallesPedido, apoyos, detallesApoyo });
+  reflejar({ pedidos, detallesPedido, apoyos, detallesApoyo, entradas, surtidoDe });
 }
 
 async function detallesDe(tabla, campo, ids) {
@@ -269,11 +303,13 @@ async function ausentesEnCentral(tabla, candidatos) {
 
 const quitarLocales = db.transaction(({ apoyos = [], pedidos = [] }) => {
   for (const id of apoyos) {
+    db.prepare('DELETE FROM pedido_surtido WHERE apoyo_id = ?').run(id);
     db.prepare('DELETE FROM apoyo_detalle WHERE apoyo_id = ?').run(id);
     db.prepare('DELETE FROM apoyos WHERE id = ?').run(id);
   }
   for (const id of pedidos) {
     db.prepare('UPDATE apoyos SET pedido_id = NULL WHERE pedido_id = ?').run(id);
+    db.prepare('DELETE FROM pedido_surtido WHERE pedido_id = ?').run(id);
     db.prepare('DELETE FROM pedido_detalle WHERE pedido_id = ?').run(id);
     db.prepare('DELETE FROM pedidos WHERE id = ?').run(id);
   }
@@ -288,26 +324,44 @@ async function depurarLista(tabla, sqlVisibles, parametros, vistos) {
   if (ausentes.length) quitarLocales(tabla === 'apoyos' ? { apoyos: ausentes } : { pedidos: ausentes });
 }
 
-// Trae de la central pedidos (por ids, o los visibles para la sucursal) y los refleja en SQLite
-async function traerPedidos({ ids = null, sucursalId = null, esCentral = false, limite = 200 } = {}) {
+// ¿Es la farmacia central? Los pedidos de antes no dicen a quién se le pidió: son para ella
+const esLaCentral = (sucursalId) => db.prepare('SELECT es_central FROM sucursales WHERE id = ?').get(Number(sucursalId))?.es_central === 1;
+
+// Los pedidos que una farmacia ve: los suyos y los que le hicieron a ella (ya enviados). Mismo orden de parámetros que
+// las consultas de abajo: la farmacia, otra vez la farmacia y si es la central
+const SQL_PEDIDOS_VISIBLES = `sucursal_id = ? OR (estado <> 'borrador' AND (surtidor_id = ? OR (surtidor_id IS NULL AND ? = 1)))`;
+const visibles = (sucursalId) => [Number(sucursalId), Number(sucursalId), esLaCentral(sucursalId) ? 1 : 0];
+
+// Trae de la central pedidos (por ids, o los visibles para la sucursal) y los refleja en SQLite, con lo que cada apoyo
+// les llevó (por ids: de todos; en la lista: de los que siguen esperando, que son los que se surten)
+async function traerPedidos({ ids = null, sucursalId = null, limite = 200 } = {}) {
   if (!modoCentral() || !centralDisponible()) return false;
   try {
-    let consulta = sb().from('pedidos').select('*');
-    if (ids) consulta = consulta.in('id', idsValidos(ids));
-    else if (esCentral) consulta = consulta.or(`sucursal_id.eq.${Number(sucursalId)},estado.neq.borrador`);
-    else consulta = consulta.eq('sucursal_id', Number(sucursalId));
-    const { data: pedidos } = await consultar(consulta.order('id', { ascending: false }).limit(limite));
-    const detallesPedido = await detallesDe('pedido_detalle', 'pedido_id', (pedidos || []).map((p) => p.id));
-    await prepararEspejo({ pedidos: pedidos || [], detallesPedido });
-    const vistos = new Set((pedidos || []).map((p) => Number(p.id)));
+    let pedidos;
+    if (ids) {
+      ({ data: pedidos } = await consultar(sb().from('pedidos').select('*').in('id', idsValidos(ids))));
+    } else {
+      const suc = Number(sucursalId);
+      const { data: mios } = await consultar(
+        sb().from('pedidos').select('*').eq('sucursal_id', suc).order('id', { ascending: false }).limit(limite)
+      );
+      let paraMi = sb().from('pedidos').select('*').neq('estado', 'borrador');
+      paraMi = esLaCentral(suc) ? paraMi.or(`surtidor_id.eq.${suc},surtidor_id.is.null`) : paraMi.eq('surtidor_id', suc);
+      const { data: otros } = await consultar(paraMi.order('id', { ascending: false }).limit(limite));
+      pedidos = [...new Map([...(mios || []), ...(otros || [])].map((p) => [Number(p.id), p])).values()];
+    }
+    pedidos = pedidos || [];
+    const detallesPedido = await detallesDe('pedido_detalle', 'pedido_id', pedidos.map((p) => p.id));
+    const conSurtido = pedidos.filter((p) => ids || p.estado === 'enviado').map((p) => Number(p.id));
+    const entradas = await detallesDe('pedido_surtido', 'pedido_id', conSurtido);
+    await prepararEspejo({ pedidos, detallesPedido, entradas, surtidoDe: { pedidos: conSurtido } });
+    const vistos = new Set(pedidos.map((p) => Number(p.id)));
     if (ids) {
       // Se pidieron por id: los que la central no devolvió ya no existen allá
       const ausentes = idsValidos(ids).filter((id) => !vistos.has(id));
       if (ausentes.length) quitarLocales({ pedidos: ausentes });
-    } else if (esCentral) {
-      await depurarLista('pedidos', "SELECT id FROM pedidos WHERE sucursal_id = ? OR estado <> 'borrador'", [Number(sucursalId)], vistos);
     } else {
-      await depurarLista('pedidos', 'SELECT id FROM pedidos WHERE sucursal_id = ?', [Number(sucursalId)], vistos);
+      await depurarLista('pedidos', `SELECT id FROM pedidos WHERE ${SQL_PEDIDOS_VISIBLES}`, visibles(sucursalId), vistos);
     }
     return true;
   } catch (error) {
@@ -326,7 +380,10 @@ async function traerApoyos({ ids = null, sucursalId = null, limite = 200 } = {})
     const { data: apoyos } = await consultar(consulta.order('id', { ascending: false }).limit(limite));
     const vistos = new Set((apoyos || []).map((a) => Number(a.id)));
     const detallesApoyo = await detallesDe('apoyo_detalle', 'apoyo_id', (apoyos || []).map((a) => a.id));
-    const idsPedidos = idsValidos((apoyos || []).map((a) => a.pedido_id)).filter((id) => !existe('pedidos', id));
+    // Lo que surtió cada apoyo, solo cuando se piden por id (al abrir uno): en la lista no hace falta
+    const entradas = ids ? await detallesDe('pedido_surtido', 'apoyo_id', [...vistos]) : [];
+    const idsPedidos = idsValidos([...(apoyos || []).map((a) => a.pedido_id), ...entradas.map((e) => e.pedido_id)])
+      .filter((id) => !existe('pedidos', id));
     let pedidos = [];
     let detallesPedido = [];
     if (idsPedidos.length) {
@@ -334,7 +391,9 @@ async function traerApoyos({ ids = null, sucursalId = null, limite = 200 } = {})
       pedidos = data || [];
       detallesPedido = await detallesDe('pedido_detalle', 'pedido_id', pedidos.map((p) => p.id));
     }
-    await prepararEspejo({ pedidos, detallesPedido, apoyos: apoyos || [], detallesApoyo });
+    await prepararEspejo({
+      pedidos, detallesPedido, apoyos: apoyos || [], detallesApoyo, entradas, surtidoDe: { apoyos: ids ? [...vistos] : [] },
+    });
     if (ids) {
       const ausentes = idsValidos(ids).filter((id) => !vistos.has(id));
       if (ausentes.length) quitarLocales({ apoyos: ausentes });
@@ -371,11 +430,20 @@ function cargarApoyo(id) {
 
   apoyo.renglones = db
     .prepare(
-      `SELECT d.*, COALESCE(p.usa_inventario, 1) AS usa_inventario
+      `SELECT d.*, COALESCE(p.usa_inventario, 1) AS usa_inventario,
+              CASE WHEN p.piezas_caja >= 2 THEN p.piezas_caja END AS piezas_caja
        FROM apoyo_detalle d
        LEFT JOIN productos p ON p.id = d.producto_id
        WHERE d.apoyo_id = ?
        ORDER BY d.id`
+    )
+    .all(apoyo.id);
+  // Los pedidos a los que les llevó algo (se anota al enviarlo)
+  apoyo.pedidos_surtidos = db
+    .prepare(
+      `SELECT e.pedido_id AS id, pe.folio, ROUND(SUM(e.cantidad), 2) AS piezas
+       FROM pedido_surtido e LEFT JOIN pedidos pe ON pe.id = e.pedido_id
+       WHERE e.apoyo_id = ? GROUP BY e.pedido_id ORDER BY e.pedido_id`
     )
     .all(apoyo.id);
 
@@ -389,27 +457,27 @@ function cargarApoyo(id) {
   return apoyo;
 }
 
-// Avisos de la pestaña: apoyos por recibir y pedidos por surtir
+// Avisos de la pestaña: apoyos por recibir y pedidos que le hicieron a esta farmacia y siguen esperando
 async function contarPendientes(usuario) {
   const sucursalId = Number(usuario.sucursal_id);
-  const esCentral = Boolean(usuario.es_central);
+  const esCentral = esLaCentral(sucursalId);
   if (modoCentral() && centralDisponible()) {
     try {
       const { count: porRecibir } = await leer(
         sb().from('apoyos').select('id', { count: 'exact', head: true }).eq('destino_id', sucursalId).eq('estado', 'enviado')
       );
-      let porSurtir = 0;
-      if (esCentral) {
-        const { count } = await leer(sb().from('pedidos').select('id', { count: 'exact', head: true }).eq('estado', 'enviado'));
-        porSurtir = count || 0;
-      }
-      return { por_recibir: porRecibir || 0, pedidos_por_surtir: porSurtir };
+      let paraMi = sb().from('pedidos').select('id', { count: 'exact', head: true }).eq('estado', 'enviado');
+      paraMi = esCentral ? paraMi.or(`surtidor_id.eq.${sucursalId},surtidor_id.is.null`) : paraMi.eq('surtidor_id', sucursalId);
+      const { count: porSurtir } = await leer(paraMi);
+      return { por_recibir: porRecibir || 0, pedidos_por_surtir: porSurtir || 0 };
     } catch (error) {
       if (!error.sinConexion) throw error;
     }
   }
   const porRecibir = db.prepare("SELECT COUNT(*) AS n FROM apoyos WHERE destino_id = ? AND estado = 'enviado'").get(sucursalId).n;
-  const porSurtir = esCentral ? db.prepare("SELECT COUNT(*) AS n FROM pedidos WHERE estado = 'enviado'").get().n : 0;
+  const porSurtir = db.prepare(
+    "SELECT COUNT(*) AS n FROM pedidos WHERE estado = 'enviado' AND (surtidor_id = ? OR (surtidor_id IS NULL AND ? = 1))"
+  ).get(sucursalId, esCentral ? 1 : 0).n;
   return { por_recibir: porRecibir, pedidos_por_surtir: porSurtir };
 }
 
@@ -503,14 +571,17 @@ async function borradorNuevo(tabla, campoFolio, datos) {
   return fila;
 }
 
-async function crearPedido({ sucursalId, usuarioId }) {
+// surtidorId: la farmacia a la que se le pide
+async function crearPedido({ sucursalId, surtidorId, usuarioId }) {
   if (modoCentral()) {
-    const fila = await borradorNuevo('pedidos', 'sucursal_id', { sucursal_id: Number(sucursalId), creado_por: usuarioId });
+    const fila = await borradorNuevo('pedidos', 'sucursal_id', {
+      sucursal_id: Number(sucursalId), surtidor_id: Number(surtidorId), creado_por: usuarioId,
+    });
     await prepararEspejo({ pedidos: [fila] });
     return Number(fila.id);
   }
-  return Number(db.prepare('INSERT INTO pedidos (folio, sucursal_id, creado_por) VALUES (?, ?, ?)')
-    .run(await siguienteFolio('pedidos', 'sucursal_id', sucursalId), sucursalId, usuarioId).lastInsertRowid);
+  return Number(db.prepare('INSERT INTO pedidos (folio, sucursal_id, surtidor_id, creado_por) VALUES (?, ?, ?, ?)')
+    .run(await siguienteFolio('pedidos', 'sucursal_id', sucursalId), sucursalId, Number(surtidorId), usuarioId).lastInsertRowid);
 }
 
 async function crearApoyo({ origenId, destinoId, pedidoId = null, usuarioId }) {
@@ -539,17 +610,21 @@ const renglonApoyo = (apoyoId, producto, cantidad) => ({
   importe: redondear(producto.precio_costo * cantidad),
 });
 
-// Suma a un apoyo en borrador todo lo que pidió una sucursal: lista = [{ producto, cantidad }]. En la central entra
-// junto, en una sola petición: si se corta el internet, el apoyo no se queda con una parte del pedido.
-async function sumarRenglonesApoyo(apoyoId, lista) {
+// Pone en un apoyo en borrador lo pendiente que se carga al armarlo: lista = [{ producto, cantidad }], con esas
+// cantidades exactas (otra vez lo mismo no suma nada). En la central entra junto, en una sola petición: si se corta el
+// internet, el apoyo no se queda con una parte.
+async function cargarRenglonesApoyo(apoyoId, lista) {
   if (!lista.length) return;
   if (!modoCentral()) {
-    for (const { producto, cantidad } of lista) await sumarRenglonApoyo(apoyoId, producto, cantidad);
+    for (const { producto, cantidad } of lista) {
+      const existente = db.prepare('SELECT id FROM apoyo_detalle WHERE apoyo_id = ? AND producto_id = ?').get(apoyoId, producto.id);
+      if (existente) await cambiarCantidadApoyo(apoyoId, existente.id, cantidad);
+      else await sumarRenglonApoyo(apoyoId, producto, cantidad);
+    }
     return;
   }
-  const llevaba = new Map(db.prepare('SELECT producto_id, cantidad FROM apoyo_detalle WHERE apoyo_id = ?').all(apoyoId).map((r) => [r.producto_id, r.cantidad]));
   await consultar(sb().from('apoyo_detalle').upsert(
-    lista.map(({ producto, cantidad }) => renglonApoyo(apoyoId, producto, cantidad + (llevaba.get(producto.id) || 0))),
+    lista.map(({ producto, cantidad }) => renglonApoyo(apoyoId, producto, cantidad)),
     { onConflict: 'apoyo_id,producto_id' }
   ));
   await traerApoyos({ ids: [apoyoId] });
@@ -672,55 +747,8 @@ async function quitarRenglonPedido(pedidoId, renglonId) {
   db.prepare('DELETE FROM pedido_detalle WHERE id = ? AND pedido_id = ?').run(renglonId, pedidoId);
 }
 
-// Lo surtido de un pedido: lo que llevan sus apoyos enviados o recibidos. Se vuelve a sumar completo, así se puede
-// repetir (por ejemplo, después de un corte de internet) sin que cambie nada.
-async function actualizarSurtido(pedidoId) {
-  if (modoCentral()) {
-    const { data: apoyos } = await consultar(
-      sb().from('apoyos').select('id').eq('pedido_id', Number(pedidoId)).in('estado', ['enviado', 'recibido'])
-    );
-    const surtido = new Map();
-    for (const d of await detallesDe('apoyo_detalle', 'apoyo_id', (apoyos || []).map((a) => a.id))) {
-      surtido.set(Number(d.producto_id), redondear((surtido.get(Number(d.producto_id)) || 0) + Number(d.cantidad)));
-    }
-    for (const fila of await detallesDe('pedido_detalle', 'pedido_id', [pedidoId])) {
-      const cantidad = surtido.get(Number(fila.producto_id)) || 0;
-      if (cantidad === redondear(fila.cantidad_surtida)) continue;
-      await consultar(sb().from('pedido_detalle').update({ cantidad_surtida: cantidad }).eq('id', fila.id));
-    }
-    await traerPedidos({ ids: [pedidoId] });
-    return;
-  }
-  db.prepare(
-    `UPDATE pedido_detalle SET cantidad_surtida = (
-       SELECT ROUND(COALESCE(SUM(d.cantidad), 0), 2) FROM apoyo_detalle d JOIN apoyos a ON a.id = d.apoyo_id
-       WHERE a.pedido_id = pedido_detalle.pedido_id AND a.estado IN ('enviado', 'recibido')
-         AND d.producto_id = pedido_detalle.producto_id)
-     WHERE pedido_id = ?`
-  ).run(pedidoId);
-}
-
-// ¿El pedido tiene otros apoyos que no estén cancelados?
-async function otrosApoyosActivos(pedidoId, apoyoId) {
-  if (modoCentral() && centralDisponible()) {
-    try {
-      const { count } = await consultar(
-        sb().from('apoyos').select('id', { count: 'exact', head: true })
-          .eq('pedido_id', Number(pedidoId)).neq('id', Number(apoyoId)).neq('estado', 'cancelado')
-      );
-      return (count || 0) > 0;
-    } catch (error) {
-      if (!error.sinConexion) throw error;
-    }
-  }
-  return db
-    .prepare("SELECT COUNT(*) AS n FROM apoyos WHERE pedido_id = ? AND id <> ? AND estado <> 'cancelado'")
-    .get(pedidoId, apoyoId).n > 0;
-}
-
 module.exports = {
   cargarApoyo,
-  otrosApoyosActivos,
   asegurarUsuarios,
   traerPedidos,
   traerApoyos,
@@ -730,12 +758,17 @@ module.exports = {
   crearPedido,
   crearApoyo,
   sumarRenglonApoyo,
-  sumarRenglonesApoyo,
+  cargarRenglonesApoyo,
   cambiarCantidadApoyo,
   quitarRenglonApoyo,
   marcarRecibido,
   sumarRenglonPedido,
   cambiarCantidadPedido,
   quitarRenglonPedido,
-  actualizarSurtido,
+  detallesDe,
+  idsValidos,
+  lotes,
+  esLaCentral,
+  SQL_PEDIDOS_VISIBLES,
+  visibles,
 };

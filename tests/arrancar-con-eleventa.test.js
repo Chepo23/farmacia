@@ -109,7 +109,12 @@ test('arranque con el Eleventa de cada farmacia', async (t) => {
   db.prepare("INSERT INTO bitacora (clave, tipo, descripcion) VALUES ('b1', 'cotizacion_creada', 'prueba')").run();
   db.prepare("INSERT INTO conteos (id, sucursal_id, fecha, turno, estado, productos) VALUES (1, 1, '2026-11-24', 'manana', 'abierto', 1)").run();
   db.prepare("INSERT INTO conteo_detalle (conteo_id, sucursal_id, producto_id, descripcion) VALUES (1, 1, 1, 'x')").run();
-  db.prepare("INSERT INTO apoyos (folio, origen_id, destino_id, estado) VALUES (17, 1, 17, 'borrador')").run();
+  const apoyoPrueba = db.prepare("INSERT INTO apoyos (folio, origen_id, destino_id, estado) VALUES (17, 1, 17, 'enviado')").run().lastInsertRowid;
+  const pedidoPrueba = db.prepare("INSERT INTO pedidos (folio, sucursal_id, surtidor_id, estado) VALUES (1, 17, 1, 'enviado')").run().lastInsertRowid;
+  const renglonPrueba = db.prepare("INSERT INTO pedido_detalle (pedido_id, producto_id, descripcion, cantidad, cantidad_surtida) VALUES (?, 1, 'x', 3, 1)")
+    .run(pedidoPrueba).lastInsertRowid;
+  db.prepare('INSERT INTO pedido_surtido (apoyo_id, pedido_id, pedido_detalle_id, producto_id, cantidad) VALUES (?, ?, ?, 1, 1)')
+    .run(apoyoPrueba, pedidoPrueba, renglonPrueba);
   db.prepare("INSERT INTO conteo_lista (sucursal_id, producto_id) VALUES (1, 1)").run();
   const supabase = createClient(central.url, central.key, { auth: { persistSession: false, autoRefreshToken: false } });
 
@@ -157,7 +162,7 @@ test('arranque con el Eleventa de cada farmacia', async (t) => {
 
   await t.test('al aplicarlo: operación en cero, farmacias, productos, precios, existencias y ventas por semana', async () => {
     const hecho = await aplicarPlan(supabase, plan);
-    for (const tabla of ['ventas', 'venta_detalle', 'cajas', 'apoyos', 'conteos', 'conteo_detalle']) {
+    for (const tabla of ['ventas', 'venta_detalle', 'cajas', 'apoyos', 'pedido_surtido', 'pedido_detalle', 'pedidos', 'conteos', 'conteo_detalle']) {
       assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${tabla}`).get().n, 0, tabla);
     }
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM movimientos_inventario WHERE nota = 'prueba'").get().n, 0);

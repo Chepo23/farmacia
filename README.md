@@ -73,13 +73,22 @@ Usuario inicial: **admin** / contraseña: **admin**
 - **Apoyos (F9)** — traspaso de mercancía entre farmacias, sustituye el Excel y las fotos.
   - **Cualquier farmacia le manda a cualquiera**: la central a las sucursales (normalmente muchos
     productos), una sucursal a la central o a otra sucursal (normalmente uno o dos).
-  - La sucursal también puede mandar su **pedido** a la central: escanea lo que se le acabó (o usa
-    *Sugerencias*) y la central arma el apoyo desde ese pedido.
-  - Quien manda arma el apoyo escaneando y lo **envía**: sale de su inventario. En *Pendientes* se ven
+  - Cualquier farmacia le manda su **pedido** a otra (casi siempre una sucursal a la central; también la
+    central a una sucursal): escanea lo que se le acabó (o usa *Sugerencias*, que ya resta lo pedido y lo
+    que viene en camino).
+  - Lo que se pide se junta como **pendiente** de esa farmacia. La que surte arma el apoyo con **Surtir lo
+    pendiente** (de todos sus pedidos) o desde un pedido: va lo que pidió hasta lo que hay, y **cuánto se
+    manda se puede cambiar**. Lo que no hay no detiene el envío: se queda pendiente para el siguiente apoyo,
+    y cada pedido se cierra solo cuando ya le llegó todo. Lo que ya no se le va a mandar se **da de baja**.
+  - Quien manda arma el apoyo (o escanea) y lo **envía**: sale de su inventario. En *Pendientes* se ven
     los **apoyos en camino** (los que mandó y los que le mandaron).
-  - La farmacia que recibe lo **revisa pieza por pieza con el celular**: solo lo confirmado entra a su
-    inventario y los faltantes quedan registrados (con alerta para el jefe).
+  - La farmacia que recibe lo **revisa pieza por pieza con el lector de la computadora o con el celular**:
+    solo lo confirmado entra a su inventario, los faltantes quedan registrados (con alerta para el jefe) y
+    lo que no llegó vuelve a quedar pendiente en su pedido.
   - La que recibe puede cancelar un envío (regresa a la que lo mandó); quien lo armó puede descartar su borrador.
+  - Apoyos y pedidos se **imprimen en la impresora de tickets** (*Enviar e imprimir* saca el ticket directo); al
+    imprimir después se puede elegir **hoja carta**, por si acaso (sin impresora de documentos, sale la ventana de
+    imprimir: otra impresora o PDF).
   - Si el internet se corta justo al enviar, recibir o cancelar, se termina solo cuando vuelve: la mercancía se mueve
     una sola vez y no hay que capturarla de nuevo.
 - **Administración** (administrador de la central) — usuarios, sucursales, departamentos,

@@ -180,6 +180,9 @@ test('inventario conectado entre farmacias que comparten la central', async (t) 
     const otraVez = await norte.post(`/api/apoyos/${apoyo.id}/recibir`, {});
     assert.equal(otraVez.status, 400, 'no se puede recibir dos veces');
     assert.equal(stockCentral(central, 2), 5);
+    // La pieza que no llegó vuelve a quedar pendiente en su pedido
+    assert.equal(central.db.prepare('SELECT estado FROM pedidos WHERE id = ?').get(pedidoNorte).estado, 'enviado');
+    assert.equal(central.db.prepare('SELECT cantidad_surtida FROM pedido_detalle WHERE pedido_id = ?').get(pedidoNorte).cantidad_surtida, 5);
   });
 
   let ventaDos;
@@ -247,11 +250,16 @@ test('inventario conectado entre farmacias que comparten la central', async (t) 
   await t.test('la sucursal cancela un apoyo enviado y la mercancía regresa a la central', async () => {
     const nuevo = await admin.post('/api/apoyos', { destino_id: 2 });
     assert.equal(nuevo.status, 200, JSON.stringify(nuevo.body));
+    // Norte todavía espera la pieza que le faltó: al escanear entra hasta eso, y para mandar más se escribe la cantidad
     const conRenglon = await admin.post(`/api/apoyos/${nuevo.body.id}/renglones`, { codigo_barras: CODIGO, cantidad: 3 });
-    assert.equal(conRenglon.body.renglones[0].cantidad, 3);
+    assert.equal(conRenglon.body.renglones[0].cantidad, 1);
+    assert.equal(conRenglon.body.no_agregado?.cantidad, 2, JSON.stringify(conRenglon.body.no_agregado));
+    const tres = await admin.put(`/api/apoyos/${nuevo.body.id}/renglones/${conRenglon.body.renglones[0].id}`, { cantidad: 3 });
+    assert.equal(tres.body.renglones[0].cantidad, 3);
     const enviado = await admin.post(`/api/apoyos/${nuevo.body.id}/enviar`, {});
     assert.equal(enviado.status, 200, JSON.stringify(enviado.body));
     assert.equal(stockCentral(central, 1), 11);
+    assert.equal(central.db.prepare('SELECT estado FROM pedidos WHERE id = ?').get(pedidoNorte).estado, 'surtido', 'el apoyo lleva la pieza que faltaba');
     const sinMotivo = await norte.post(`/api/apoyos/${nuevo.body.id}/cancelar`, {});
     assert.equal(sinMotivo.status, 400);
     const laCentral = await admin.post(`/api/apoyos/${nuevo.body.id}/cancelar`, { motivo: 'x' });
@@ -262,6 +270,7 @@ test('inventario conectado entre farmacias que comparten la central', async (t) 
     assert.equal(stockCentral(central, 1), 14);
     assert.equal(stockCentral(central, 2), 2);
     await verificarStock(todas, 1, 14, 'después de cancelar el apoyo');
+    assert.equal(central.db.prepare('SELECT estado FROM pedidos WHERE id = ?').get(pedidoNorte).estado, 'enviado', 'la pieza vuelve a quedar pendiente');
   });
 
   await t.test('la central puede descartar su propio borrador', async () => {

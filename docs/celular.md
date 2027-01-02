@@ -206,8 +206,10 @@ se cierra solo con lo que se contó. Todo lo del jefe está en [jefe.md](jefe.md
      diferencias** entra solo lo que sí llegó y venía en el apoyo, y las diferencias quedan anotadas en
      el apoyo para que la farmacia que lo mandó las revise.
 4. Lo escaneado se guarda en el celular: si se sale de la app, la revisión sigue donde se quedó.
-5. En la computadora de la sucursal el apoyo aparece **En espera de verificación con el celular** y
-   se actualiza solo cuando se termina la revisión. La recepción ya no se confirma desde la computadora.
+5. También se puede revisar en la computadora de la farmacia, con su lector: en **Apoyos** se abre el que
+   llegó (**Revisar**), se escanea cada pieza y al final **Terminar revisión** (igual que aquí). Lo que se
+   cuenta en un lado no pasa al otro: revísalo en uno solo. Cuando se recibe en uno, el otro lo ve solo
+   como recibido. Lo que no llegó vuelve a quedar pendiente en el pedido.
 
 ### Cotizar (administrador de la central)
 

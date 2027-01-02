@@ -126,6 +126,14 @@ function sinConexion(mensaje = FALLAS[(estado.falla || estado.fallaEscritura || 
 const escribeEn = (builder) => Boolean(builder && builder.method) && !['GET', 'HEAD'].includes(builder.method);
 
 // Ejecuta una consulta de supabase-js y devuelve { data, count } o lanza ErrorApp
+// Una central a la que le falta la actualización de la versión 1.0.21 (pedidos a cualquier farmacia y lo que
+// lleva cada apoyo de cada pedido): en lugar del mensaje técnico, qué hacer. El código del error no cambia.
+function faltaActualizar(error) {
+  const codigo = typeof error.code === 'string' ? error.code : '';
+  if (!/^(PGRST20[45]|42P01|42703)$/.test(codigo) || !/pedido_surtido|surtidor_id/.test(String(error.message || ''))) return '';
+  return 'Falta actualizar la base central para los pedidos y apoyos de esta versión. Avisa a quien instaló el sistema.';
+}
+
 async function consultar(builder) {
   const escribe = escribeEn(builder);
   let resultado;
@@ -147,7 +155,7 @@ async function consultar(builder) {
       e = sinConexion(FALLAS[falla.tipo].mensaje);
     } else {
       marcarDisponible();
-      e = new ErrorApp(resultado.error.message || 'Error de la base central', {
+      e = new ErrorApp(faltaActualizar(resultado.error) || resultado.error.message || 'Error de la base central', {
         status: 502,
         codigo: resultado.error.code || 'CENTRAL',
       });
