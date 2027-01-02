@@ -3,7 +3,8 @@
 // Varias ventas abiertas a la vez, en pestañas ("tickets"), como en Eleventa: mientras un cliente
 // busca su dinero se puede atender al siguiente. Las ventas sin cobrar se guardan en esta
 // computadora: si se cierra el programa (o se va la luz), siguen ahí al volver a abrirlo.
-const MAX_TICKETS = 10;
+// En las horas pesadas llegan a tener un poco más de 20 abiertos: se deja margen.
+const MAX_TICKETS = 30;
 const Tickets = { lista: [], actual: 0 };
 
 function ticketNuevo() {
@@ -224,20 +225,117 @@ function mostrarElegido(cuerpo = document.getElementById('cuerpo-venta')) {
 }
 
 // ---------- Pestañas de venta (tickets) ----------
+const resumenTicket = (t) => (t.carrito.length ? `${articulosDe(t)} art. · ${dinero(totalVenta(t))}` : 'Vacío');
+
 function pintarPestanas() {
   const contenedor = document.getElementById('pestanas-venta');
   contenedor.innerHTML = Tickets.lista.map((t, i) => `
     <div class="pestana-venta ${i === Tickets.actual ? 'activa' : ''}" role="tab" aria-selected="${i === Tickets.actual}">
-      <button type="button" class="pestana-venta-boton" data-ticket="${i}" title="Doble clic para ponerle nombre (por ejemplo, el del cliente)">
+      <button type="button" class="pestana-venta-boton" data-ticket="${i}" title="${escaparHtml(nombreTicket(t))}: doble clic para ponerle nombre (por ejemplo, el del cliente)">
         <b>${escaparHtml(nombreTicket(t))}</b>
-        <small>${t.carrito.length ? `${articulosDe(t)} art. · ${dinero(totalVenta(t))}` : 'Vacío'}</small>
+        <small>${resumenTicket(t)}</small>
       </button>
       ${Tickets.lista.length > 1 ? `<button type="button" class="pestana-venta-cerrar" data-cerrar="${i}" title="Cerrar este ticket" aria-label="Cerrar ${escaparHtml(nombreTicket(t))}"><svg class="icono"><use href="#i-x"/></svg></button>` : ''}
-    </div>`).join('')
-    + (Tickets.lista.length < MAX_TICKETS
-      ? '<button type="button" class="pestana-nueva" id="ticket-nuevo" title="Atender a otro cliente sin cobrar esta venta"><svg class="icono"><use href="#i-mas"/></svg>Nuevo ticket <small>Ctrl+N</small></button>'
-      : '');
+    </div>`).join('');
+  ajustarPestanas();
 }
+
+// Las pestañas ocupan a lo más dos filas (el alto lo limita app.css). Si no caben, se angostan; si aun así no caben,
+// se deslizan dentro de esas dos filas (con el dedo o la rueda del ratón), la que se está viendo siempre queda a la
+// vista y aparece "Ver todos" para buscar cualquiera por su nombre.
+function ajustarPestanas() {
+  const contenedor = document.getElementById('pestanas-venta');
+  if (!contenedor.clientWidth) return; // la venta no se ve: se acomoda al volver a ella (ResizeObserver)
+  const desborda = () => contenedor.scrollHeight > contenedor.clientHeight + 1;
+  contenedor.classList.remove('compactas');
+  if (desborda()) contenedor.classList.add('compactas');
+  const escondidas = desborda();
+  document.getElementById('ticket-todos').hidden = !escondidas;
+  document.getElementById('cuenta-tickets').textContent = `${Tickets.lista.length} abiertos`;
+  const activa = contenedor.querySelector('.pestana-venta.activa');
+  if (!escondidas || !activa) return;
+  // Solo se desliza la barra de pestañas (scrollIntoView movería también la pantalla)
+  const caja = contenedor.getBoundingClientRect();
+  const pestana = activa.getBoundingClientRect();
+  if (pestana.top < caja.top) contenedor.scrollTop -= caja.top - pestana.top + 2;
+  else if (pestana.bottom > caja.bottom) contenedor.scrollTop += pestana.bottom - caja.bottom + 2;
+}
+
+let ajustePendiente = false;
+function programarAjustePestanas() {
+  if (ajustePendiente) return;
+  ajustePendiente = true;
+  requestAnimationFrame(() => {
+    ajustePendiente = false;
+    ajustarPestanas();
+  });
+}
+// Al cambiar el tamaño de la ventana, o al regresar a la venta desde otra sección
+if (window.ResizeObserver) new ResizeObserver(programarAjustePestanas).observe(document.getElementById('barra-tickets'));
+else window.addEventListener('resize', programarAjustePestanas);
+// Con las letras ya cargadas los nombres miden distinto (al abrir el programa con muchos tickets guardados)
+document.fonts?.ready.then(programarAjustePestanas);
+
+// Todos los tickets en tarjetas grandes (fáciles de tocar), con buscador por nombre
+function abrirTodosLosTickets() {
+  const modal = abrirModal(`
+    <h3>Tickets abiertos (${Tickets.lista.length} de ${MAX_TICKETS})</h3>
+    <input type="text" id="tickets-buscar" class="entrada" placeholder="Buscar por nombre…" autocomplete="off" aria-label="Buscar un ticket por su nombre">
+    <div class="tickets-todos" id="tickets-todos">
+      ${Tickets.lista.map((t, i) => `
+        <button type="button" class="ticket-tarjeta ${i === Tickets.actual ? 'activa' : ''}" data-ir="${i}">
+          <b>${escaparHtml(nombreTicket(t))}</b>
+          <small>${resumenTicket(t)}</small>
+        </button>`).join('')}
+    </div>
+    <p class="texto-suave" id="tickets-ninguno" hidden>Ningún ticket tiene ese nombre.</p>
+    <div class="pie">
+      <button type="button" class="boton" id="tickets-regresar">Regresar</button>
+      <button type="button" class="boton primario" id="tickets-nuevo"><svg class="icono"><use href="#i-mas"/></svg>Nuevo ticket</button>
+    </div>`);
+  modal.classList.add('grande');
+  const buscar = modal.querySelector('#tickets-buscar');
+  const tarjetas = [...modal.querySelectorAll('[data-ir]')];
+  const ir = (i) => {
+    cerrarModal();
+    cambiarTicket(i);
+  };
+  buscar.addEventListener('input', () => {
+    const texto = sinAcentos(buscar.value.trim());
+    let visibles = 0;
+    for (const tarjeta of tarjetas) {
+      const si = !texto || sinAcentos(nombreTicket(Tickets.lista[Number(tarjeta.dataset.ir)])).includes(texto);
+      tarjeta.hidden = !si;
+      if (si) visibles += 1;
+    }
+    modal.querySelector('#tickets-ninguno').hidden = visibles > 0;
+  });
+  buscar.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const primera = tarjetas.find((t) => !t.hidden);
+    if (primera) ir(Number(primera.dataset.ir));
+  });
+  modal.querySelector('#tickets-todos').addEventListener('click', (e) => {
+    const tarjeta = e.target.closest('[data-ir]');
+    if (tarjeta) ir(Number(tarjeta.dataset.ir));
+  });
+  modal.querySelector('#tickets-regresar').addEventListener('click', cerrarModal);
+  modal.querySelector('#tickets-nuevo').addEventListener('click', () => {
+    if (Tickets.lista.length >= MAX_TICKETS) {
+      nuevoTicket(); // dice que ya son muchos
+      return;
+    }
+    cerrarModal();
+    nuevoTicket();
+  });
+  modal.querySelector('.ticket-tarjeta.activa')?.scrollIntoView({ block: 'nearest' });
+}
+
+document.getElementById('ticket-nuevo').addEventListener('click', () => {
+  if (!nuevoTicket()) entradaCodigo.focus();
+});
+document.getElementById('ticket-todos').addEventListener('click', abrirTodosLosTickets);
 
 function cambiarTicket(i) {
   if (!Tickets.lista[i]) return;
@@ -345,7 +443,6 @@ document.getElementById('pestanas-venta').addEventListener('click', (e) => {
   // El cursor siempre regresa al código: el lector de barras escribe donde esté el cursor.
   if (pestana && Number(pestana.dataset.ticket) === Tickets.actual) entradaCodigo.focus();
   else if (pestana) cambiarTicket(Number(pestana.dataset.ticket));
-  else if (e.target.closest('#ticket-nuevo')) nuevoTicket();
 });
 document.getElementById('pestanas-venta').addEventListener('dblclick', (e) => {
   const pestana = e.target.closest('[data-ticket]');
@@ -2309,6 +2406,11 @@ document.getElementById('boton-cancelar-venta').addEventListener('click', cancel
 document.getElementById('boton-reimprimir').addEventListener('click', reimprimirUltimoTicket);
 document.getElementById('boton-ventas-dia').addEventListener('click', abrirVentasDelDia);
 document.getElementById('boton-articulo-comun').addEventListener('click', abrirArticuloComun);
+// Lo mismo que F11, para las pantallas táctiles: primero se toca el renglón (el último que se escaneó ya está elegido)
+document.getElementById('boton-mayoreo').addEventListener('click', () => {
+  trasCapturas(alternarMayoreo);
+  entradaCodigo.focus();
+});
 document.getElementById('boton-coctel').addEventListener('click', () => abrirCoctel());
 document.getElementById('boton-cotizaciones').addEventListener('click', abrirCotizaciones);
 

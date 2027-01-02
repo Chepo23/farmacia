@@ -27,8 +27,12 @@ Usuario inicial: **admin** / contraseña: **admin**
 - **Venta (F2)** — pantalla principal. Escanea el código de barras o escribe y presiona Enter.
   - `3*código` agrega 3 piezas de golpe.
   - **F3** busca producto por nombre (con o sin acentos y con las palabras en cualquier orden), **F12** cobra, **F4**
-    cancela la venta (pregunta antes), **Supr** quita el renglón, **F11** precio de mayoreo en el renglón seleccionado
-    (otra vez F11 lo quita), **Ins** artículo común (algo que no está en el catálogo).
+    cancela la venta (pregunta antes), **Supr** quita el renglón, **F11** (o el botón **Precio mayoreo**, para
+    pantallas táctiles) precio de mayoreo en el renglón seleccionado (otra vez lo quita), **Ins** artículo común (algo
+    que no está en el catálogo).
+  - **Varios tickets abiertos** (hasta 30): **Nuevo ticket** o **Ctrl+N**, **Ctrl+Tab** pasa al siguiente y doble clic en
+    la pestaña le pone nombre. Las pestañas ocupan a lo más dos filas (se angostan y se deslizan si no caben) y
+    **Ver todos** los muestra en tarjetas con buscador por nombre.
   - **Doble clic en el precio**: cambiarlo solo en esa venta (o un % de descuento), nunca abajo del costo;
     queda en el registro de cambios para el jefe. Un producto sin precio no se cobra en $0 sin preguntar.
   - **Cóctel (F10)**: abre una ventana con la inyección de siempre ya puesta (se le quitan o agregan

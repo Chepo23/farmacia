@@ -44,6 +44,7 @@
     <symbol id="i-enviar" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
     <symbol id="i-recibir" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
     <symbol id="i-atras" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></symbol>
+    <symbol id="i-etiqueta" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
     <symbol id="i-lista" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></symbol>
     <symbol id="i-historial" viewBox="0 0 24 24"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><polyline points="12 7 12 12 15 15"/></symbol>
     <symbol id="i-nube" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></symbol>
@@ -92,11 +93,10 @@
       <div class="captura-venta">
         <input type="text" id="entrada-codigo" class="entrada-codigo" aria-label="Código del producto"
                placeholder="Escanea el código de barras o escribe y presiona Enter…" autocomplete="off">
-        <!-- Solo lo que no tiene botón (F3, Ins, F10, F12, F4 y Ctrl+N ya dicen su tecla en su botón), de lo más
+        <!-- Solo lo que no tiene botón (F3, Ins, F10, F11, F12, F4 y Ctrl+N ya dicen su tecla en su botón), de lo más
              a lo menos usado: si no caben todas en un renglón se esconden las del final (venta.js) -->
         <div class="ayuda-teclas una-linea" id="ayuda-teclas-venta">
           <span><b>Doble clic</b> en el precio: cambiarlo</span>
-          <span><b>F11</b> Precio mayoreo</span>
           <span><b>Supr</b> Quitar renglón</span>
           <span><b>+ / −</b> Una pieza más o menos</span>
           <span><b>Ctrl+Tab</b> Cambiar de ticket</span>
@@ -113,7 +113,19 @@
           <span id="texto-capturas"></span>
           <button type="button" class="boton" id="boton-capturas-visto">Entendido</button>
         </div>
-        <div id="pestanas-venta" class="pestanas-venta" role="tablist" aria-label="Ventas abiertas"></div>
+        <!-- Tickets abiertos: ocupan a lo más dos filas. Si no caben se angostan y, si aun así no caben, se deslizan
+             dentro de esas dos filas. "Nuevo ticket" siempre a la vista; "Ver todos" cuando hay pestañas escondidas (venta.js) -->
+        <div id="barra-tickets" class="barra-tickets">
+          <div id="pestanas-venta" class="pestanas-venta" role="tablist" aria-label="Ventas abiertas"></div>
+          <div class="acciones-tickets">
+            <button type="button" class="pestana-nueva" id="ticket-nuevo" title="Atender a otro cliente sin cobrar esta venta (Ctrl+N)">
+              <svg class="icono"><use href="#i-mas"/></svg><span><b>Nuevo ticket</b><small>Ctrl+N</small></span>
+            </button>
+            <button type="button" class="pestana-nueva pestana-todos" id="ticket-todos" title="Ver todos los tickets abiertos y buscarlos por nombre" hidden>
+              <svg class="icono"><use href="#i-lista"/></svg><span><b>Ver todos</b><small id="cuenta-tickets"></small></span>
+            </button>
+          </div>
+        </div>
         <div id="franja-caja" class="franja-aviso franja-caja" hidden>
           <span id="texto-caja"></span>
           <button class="boton" id="boton-abrir-caja">Abrir caja</button>
@@ -137,6 +149,7 @@
         <button id="boton-cobrar" class="boton exito grande"><svg class="icono"><use href="#i-cobrar"/></svg>COBRAR (F12)</button>
         <button id="boton-buscar" class="boton primario"><svg class="icono"><use href="#i-buscar"/></svg>Buscar producto (F3)</button>
         <button id="boton-articulo-comun" class="boton primario"><svg class="icono"><use href="#i-mas"/></svg>Artículo común (Ins)</button>
+        <button id="boton-mayoreo" class="boton primario" title="Pone o quita el precio de mayoreo del producto seleccionado en la venta (toca primero su renglón)"><svg class="icono"><use href="#i-etiqueta"/></svg>Precio mayoreo (F11)</button>
         <button id="boton-coctel" class="boton primario" title="Agregar un cóctel de inyección al ticket"><svg class="icono"><use href="#i-inyeccion"/></svg>Cóctel (F10)</button>
         <button id="boton-cotizaciones" class="boton boton-cotizaciones"><svg class="icono"><use href="#i-cotizar"/></svg>Cotizaciones<span id="aviso-cotizaciones" class="globo-aviso" hidden></span></button>
         <button id="boton-cancelar-venta" class="boton peligro-suave"><svg class="icono"><use href="#i-x"/></svg>Cancelar venta (F4)</button>

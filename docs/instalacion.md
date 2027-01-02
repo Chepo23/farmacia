@@ -15,7 +15,7 @@ Windows.
 
 ## 1. Instalar
 
-1. Busca el instalador **`Farmacia-Instalador-1.0.20.exe`** en la carpeta `dist-escritorio` del sistema.
+1. Busca el instalador **`Farmacia-Instalador-1.0.22.exe`** en la carpeta `dist-escritorio` del sistema.
    Como está en OneDrive, en otra computadora puedes descargarlo desde OneDrive, o pasarlo con una USB.
 2. Ábrelo. La primera vez Windows puede mostrar **"Windows protegió su PC"** (el programa no tiene
    una firma digital de pago): toca **Más información → Ejecutar de todas formas**.
@@ -194,14 +194,21 @@ conexión reinicia el sistema, así que termina primero la venta.
 > función del celular y la app del celular no cambian. **Instálala en todas las computadoras a la vez**: una
 > computadora con la 1.0.20 no anota a qué pedido le lleva cada apoyo. La copia diaria de la central ya incluye la
 > tabla nueva.
+> Versión 1.0.22: en la venta se pueden tener **hasta 30 tickets abiertos** (antes 10). Las pestañas ocupan a lo
+> más dos filas: si no caben se hacen más angostas y, si aun así no caben, se deslizan dentro de esas dos filas (con
+> el dedo o la rueda del ratón). **Nuevo ticket** queda siempre a la derecha, y cuando hay pestañas escondidas aparece
+> **Ver todos**, con todos los tickets en tarjetas grandes y un buscador por nombre. Para las pantallas táctiles, el
+> precio de mayoreo tiene su botón, **Precio mayoreo (F11)**: se toca el renglón y luego el botón. Solo cambia la
+> computadora: la base central, la función del celular y la app del celular no cambian. Trae todo lo de la 1.0.21, así
+> que se instala esta en lugar de aquella.
 
 - **Salir** (arriba a la derecha) pregunta qué hacer: **Cerrar el sistema** (guarda el respaldo y
   cierra el programa) o **Cambiar de usuario**. En el inicio de sesión está **Cerrar el programa**.
   También se cierra con **Alt+F4**.
-- **Varias ventas a la vez:** en la venta hay pestañas (*Ticket 1*, *Ticket 2*…). Con **Nuevo ticket**
+- **Varias ventas a la vez:** en la venta hay pestañas (*Ticket 1*, *Ticket 2*…), hasta 30. Con **Nuevo ticket**
   (o **Ctrl+N**) se atiende a otro cliente sin cobrar la venta que se estaba haciendo; **Ctrl+Tab**
-  pasa de una a otra. Doble clic en una pestaña para ponerle nombre (por ejemplo, el del cliente).
-  Al cobrar, su pestaña se cierra.
+  pasa de una a otra. Doble clic (o doble toque) en una pestaña para ponerle nombre (por ejemplo, el del cliente).
+  Con muchos tickets, **Ver todos** los muestra completos y se buscan por nombre. Al cobrar, su pestaña se cierra.
 - **Ventas sin cobrar:** si se cierra el programa con ventas en las pestañas, pregunta si se dejan.
   Si se dejan, aparecen igual la próxima vez que se abra (también si se fue la luz).
 - **Si se va la luz justo mientras se cobra** (o se cierra el programa a la mitad), al volver a abrirlo el programa
